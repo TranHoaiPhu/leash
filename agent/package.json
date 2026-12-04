@@ -1,0 +1,26 @@
+{
+  "name": "@leash/agent",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "keygen": "tsx src/keygen.ts",
+    "agent": "tsx src/agent.ts",
+    "paid-api": "tsx src/paid-api.ts",
+    "seed": "tsx src/seed.ts",
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "owner": "tsx src/owner.ts",
+    "rogue": "tsx src/rogue.ts",
+    "x402": "tsx src/demo-x402.ts"
+  },
+  "dependencies": {
+    "dotenv": "^16.6.1",
+    "viem": "^2.58.10"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

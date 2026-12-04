@@ -1,0 +1,1 @@
+{ "acme-cloud": { "maxAmount": 100, "note": "cloud hosting, monthly" }, "gpu-minutes": { "maxAmount": 5, "note": "pay-per-call inference API" } }

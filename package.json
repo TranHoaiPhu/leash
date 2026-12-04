@@ -1,0 +1,11 @@
+{
+  "name": "leash",
+  "private": true,
+  "license": "MIT",
+  "workspaces": ["agent", "web"],
+  "scripts": {
+    "abi": "node scripts/export-abi.mjs",
+    "test": "cd contracts && forge test && cd .. && npm -w agent test",
+    "demo:local": "bash scripts/demo-local.sh"
+  }
+}

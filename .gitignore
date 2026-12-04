@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.*
+!.env.example
+contracts/out/
+contracts/cache/
+contracts/broadcast/*/31337/
+web/dist/
+agent/audit-log*.jsonl
+_ref/
+*.log
+.DS_Store
+deployments/31337.json
+RULES.md
