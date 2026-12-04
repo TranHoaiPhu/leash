@@ -12,6 +12,7 @@ echo "Deployer $ADDR  balance $(cast from-wei "$BAL") tQDAY"
 if [ "$BAL" = "0" ]; then
   echo "No tQDAY for gas. Claim at https://faucet.qday.info/en for $ADDR, then re-run."; exit 1
 fi
+mkdir -p deployments
 cd contracts
 TOKEN=0x456569838f1d43009A91ebA4263147Afd7233483 forge script script/Deploy.s.sol \
   --rpc-url "$RPC" --private-key "$DEPLOYER_PRIVATE_KEY" --broadcast --slow \

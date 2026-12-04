@@ -11,6 +11,7 @@ nohup anvil --hardfork shanghai --silent --port 8545 >/tmp/leash-anvil.log 2>&1 
 sleep 2
 export ENV_FILE=.env.local-demo CHAIN_ID=31337
 printf 'CHAIN_ID=31337\nDEPLOYER_PRIVATE_KEY=%s\n' "$ANVIL_PK" > "$ENV_FILE"
+mkdir -p deployments
 (cd contracts && forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --private-key $ANVIL_PK --broadcast >/dev/null 2>&1)
 node scripts/export-abi.mjs >/dev/null
 npm -s -w agent run seed

@@ -13,6 +13,7 @@ remappings = [
   "forge-std/=node_modules/forge-std/src/",
 ]
 
+# ../deployments must exist on disk (tracked via deployments/.gitkeep) so Foundry can canonicalize the relative path.
 fs_permissions = [{ access = "read-write", path = "../deployments" }]
 
 [fuzz]
