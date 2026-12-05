@@ -1,22 +1,75 @@
 <!doctype html>
-<html lang="en" class="dark" data-theme="dark">
+<html lang="en" class="dark" data-theme="midnight" data-scheme="dark" data-theme-pref="system">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0a0a0c" />
     <meta
       name="description"
       content="Give your AI agent a budget, not your keys. On-chain spending mandates for autonomous tUSD8 payments on QDay Aevum."
     />
     <script>
-      try {
-        var t = localStorage.getItem("leash-theme") === "light" ? "light" : "dark";
-        var r = document.documentElement;
-        r.dataset.theme = t;
-        r.classList.toggle("dark", t === "dark");
-        var m = document.querySelector('meta[name="color-scheme"]');
-        if (m) m.setAttribute("content", t);
-      } catch (e) {}
+      (function () {
+        try {
+          var meta = {
+            midnight: { s: "dark", c: "#0a0a0c" },
+            daylight: { s: "light", c: "#fafafa" },
+            ocean: { s: "dark", c: "#070d17" },
+            aurora: { s: "dark", c: "#0b0a14" },
+            sunset: { s: "dark", c: "#120d0a" },
+            paper: { s: "light", c: "#f7f4ee" },
+            "high-contrast": { s: "dark", c: "#000000" }
+          };
+          var normTheme = function (v) {
+            if (!v) return null;
+            v = String(v).trim().toLowerCase();
+            if (v === "system") return "system";
+            if (v === "dark" || v === "midnight") return "midnight";
+            if (v === "light" || v === "daylight") return "daylight";
+            if (v === "highcontrast" || v === "hc" || v === "high-contrast") return "high-contrast";
+            return meta[v] ? v : null;
+          };
+          var params = new URLSearchParams(window.location.search);
+          var pref = normTheme(params.get("theme")) || normTheme(localStorage.getItem("leash-theme")) || "system";
+          var sysLight = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches;
+          var resolved = pref === "system" ? (sysLight ? "daylight" : "midnight") : pref;
+          var info = meta[resolved] || meta.midnight;
+          var r = document.documentElement;
+          r.dataset.theme = resolved;
+          r.dataset.themePref = pref;
+          r.dataset.scheme = info.s;
+          r.classList.toggle("dark", info.s === "dark");
+          var cs = document.querySelector('meta[name="color-scheme"]');
+          if (cs) cs.setAttribute("content", pref === "system" ? "dark light" : info.s);
+          var tc = document.querySelector('meta[name="theme-color"]');
+          if (tc) tc.setAttribute("content", info.c);
+
+          var normLang = function (v) {
+            if (!v) return null;
+            var s = String(v).trim().toLowerCase();
+            if (s.indexOf("vi") === 0) return "vi";
+            if (s.indexOf("zh") === 0) return "zh-CN";
+            if (s.indexOf("ja") === 0) return "ja";
+            if (s.indexOf("ko") === 0) return "ko";
+            if (s.indexOf("es") === 0) return "es";
+            if (s.indexOf("fr") === 0) return "fr";
+            if (s.indexOf("de") === 0) return "de";
+            if (s.indexOf("pt") === 0) return "pt-BR";
+            if (s.indexOf("id") === 0 || s === "in") return "id";
+            if (s.indexOf("en") === 0) return "en";
+            return null;
+          };
+          var lang = normLang(params.get("lang")) || normLang(localStorage.getItem("leash-lang"));
+          if (!lang && navigator.languages) {
+            for (var i = 0; i < navigator.languages.length; i++) {
+              lang = normLang(navigator.languages[i]);
+              if (lang) break;
+            }
+          }
+          r.lang = lang || "en";
+        } catch (e) {}
+      })();
     </script>
     <title>Leash — Spending mandates for AI agents on QDay Aevum</title>
     <link
