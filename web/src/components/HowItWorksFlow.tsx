@@ -1,23 +1,25 @@
 import { Bot, ChevronRight, Clock, Lock, Pause, Play, Power, ShieldCheck, Store, Wallet } from "lucide-react";
 import { domAnimation, LazyMotion, m, useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
+import { useI18n, type MessageKey } from "@/i18n/index.tsx";
 import { cn } from "@/lib/utils.ts";
 
-const STEPS = [
-  { id: "owner", title: "Owner", caption: "Deposit funds, set rules", Icon: Wallet },
-  { id: "vault", title: "MandateVault", caption: "Enforce caps on-chain", Icon: ShieldCheck },
-  { id: "agent", title: "Agent", caption: "Pay with gas-only key", Icon: Bot },
-  { id: "payee", title: "Payee", caption: "Settle verified handle", Icon: Store },
+const STEPS: readonly { id: string; titleKey: MessageKey; captionKey: MessageKey; Icon: typeof Wallet }[] = [
+  { id: "owner", titleKey: "flow.step.owner.title", captionKey: "flow.step.owner.caption", Icon: Wallet },
+  { id: "vault", titleKey: "flow.step.vault.title", captionKey: "flow.step.vault.caption", Icon: ShieldCheck },
+  { id: "agent", titleKey: "flow.step.agent.title", captionKey: "flow.step.agent.caption", Icon: Bot },
+  { id: "payee", titleKey: "flow.step.payee.title", captionKey: "flow.step.payee.caption", Icon: Store },
 ] as const;
 
-const GUARDRAILS = [
-  { label: "Per-tx cap", Icon: Lock },
-  { label: "Allowlist", Icon: ShieldCheck },
-  { label: "90d expiry", Icon: Clock },
-  { label: "Kill switch", Icon: Power },
+const GUARDRAILS: readonly { labelKey: MessageKey; Icon: typeof Lock }[] = [
+  { labelKey: "flow.pill.perTxCap", Icon: Lock },
+  { labelKey: "flow.pill.allowlist", Icon: ShieldCheck },
+  { labelKey: "flow.pill.expiry", Icon: Clock },
+  { labelKey: "flow.pill.killSwitch", Icon: Power },
 ] as const;
 
 export function HowItWorksFlow() {
+  const { t } = useI18n();
   const prefersReduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
   const [active, setActive] = useState(0);
@@ -34,16 +36,16 @@ export function HowItWorksFlow() {
 
   return (
     <LazyMotion features={domAnimation}>
-      <section id="how-it-works" className="scroll-reveal py-24 lg:py-28">
+      <section id="how-it-works" className="scroll-reveal py-20 lg:py-24">
         <div className="flex items-center justify-between gap-4 mb-10">
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-ink">
-            How it works
+            {t("flow.title")}
           </h2>
           <button
             type="button"
             onClick={() => setPaused((p) => !p)}
-            aria-label={paused ? "Play flow animation" : "Pause flow animation"}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-secondary hover:text-ink hover:bg-recessed transition-colors cursor-pointer"
+            aria-label={paused ? t("flow.playAria") : t("flow.pauseAria")}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-surface text-secondary hover:text-ink hover:bg-recessed transition-colors cursor-pointer"
           >
             {paused || prefersReduced ? (
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -129,9 +131,9 @@ export function HowItWorksFlow() {
                     </span>
                   </div>
                   <div className="text-[15px] font-semibold text-ink tracking-[-0.015em]">
-                    {step.title}
+                    {t(step.titleKey)}
                   </div>
-                  <p className="mt-1 text-sm text-secondary">{step.caption}</p>
+                  <p className="mt-1 text-sm text-secondary">{t(step.captionKey)}</p>
                 </button>
 
                 {i < STEPS.length - 1 ? (
@@ -150,13 +152,13 @@ export function HowItWorksFlow() {
 
         {/* Compact guardrail badges */}
         <div className="mt-6 flex flex-wrap items-center gap-2.5">
-          {GUARDRAILS.map(({ label, Icon }) => (
+          {GUARDRAILS.map(({ labelKey, Icon }) => (
             <span
-              key={label}
+              key={labelKey}
               className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-xs font-medium text-secondary"
             >
-              <Icon className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
-              {label}
+              <Icon className="h-3.5 w-3.5 text-accent shrink-0" aria-hidden="true" />
+              {t(labelKey)}
             </span>
           ))}
         </div>

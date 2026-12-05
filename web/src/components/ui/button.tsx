@@ -13,7 +13,7 @@ export const buttonVariants = cva(
           "bg-surface text-ink border border-line-strong hover:bg-recessed",
         ghost: "text-secondary hover:text-ink hover:bg-recessed",
         destructive:
-          "bg-[#dc2626] text-white hover:bg-[#b91c1c] dark:bg-[#ef4444] dark:text-[#180404] dark:hover:bg-[#f87171]",
+          "bg-[var(--destructive-bg)] text-[var(--destructive-fg)] hover:bg-[var(--destructive-hover)]",
         "destructive-outline":
           "border border-[var(--tone-danger-border)] bg-[var(--tone-danger-bg)] text-[var(--tone-danger-fg)] hover:brightness-110",
       },

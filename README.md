@@ -2,7 +2,7 @@
 
 **Track:** Native AI Assistants × Invoice Payments × Confirmation of Payee · **Chain:** QDay Aevum Testnet (`44005`) · **Token:** `tUSD8` (6 decimals) · **License:** MIT
 
-**Links:** [Live interactive preview](https://tranhoaiphu.github.io/leash/) · [Demo video](docs/demo/leash-demo.mp4) · [Security model](docs/SECURITY.md) · [Demo Day script](docs/DEMO_SCRIPT.md)
+**Links:** [Live interactive preview](https://tranhoaiphu.github.io/leash/) · [Demo video](docs/demo/leash-demo.mp4) · [Security model](docs/SECURITY.md) · [Alternatives comparison](docs/comparison.md) · [Demo Day script](docs/DEMO_SCRIPT.md)
 
 ## Overview
 
@@ -37,7 +37,10 @@ Giving an autonomous AI agent a funded hot wallet puts a treasury one prompt inj
 
 - **Video file:** [docs/demo/leash-demo.mp4](docs/demo/leash-demo.mp4) (2:15, 1920×1080 H.264 MP4 with burned-in English captions)
 - **Live web preview:** [https://tranhoaiphu.github.io/leash/](https://tranhoaiphu.github.io/leash/)
-- **Console screenshots:** [Overview](docs/screenshots/01-landing.png) · [Owner console](docs/screenshots/02-owner.png) · [Agent invoices](docs/screenshots/03-approved.png) · [Audit log](docs/screenshots/04-audit.png) · [Mobile (390px)](docs/screenshots/05-mobile.png)
+- **Console screenshots:** [Overview](docs/screenshots/01-landing.png) · [Owner console (Tiếng Việt)](docs/screenshots/02-owner.png) · [Agent invoices (Français)](docs/screenshots/03-approved.png) · [Attack Lab](docs/screenshots/06-attack-lab.png) · [Audit log](docs/screenshots/04-audit.png) · [Mobile (Deutsch, 390px)](docs/screenshots/05-mobile.png) · [Language & theme menus](docs/screenshots/07-languages-themes.png)
+- **10 languages:** English, Tiếng Việt, 简体中文, 日本語, 한국어, Español, Français, Deutsch, Português (BR), Bahasa Indonesia. Auto-detected from the browser, saved locally, or forced with `?lang=vi` / `?lang=ja` etc. Missing keys fail the build (`npm -w web run lint:i18n`).
+- **7 themes + System:** Midnight, Daylight, Ocean, Aurora, Sunset, Paper, High contrast (`?theme=ocean`). Every theme passes WCAG AA (`npm -w web run lint:contrast`); High contrast also supports `forced-colors`.
+- **Attack Lab:** one click runs 8 attacks (prompt-injected memo, look-alike payee, over-cap, velocity burst, unregistered payee, expired mandate, revoked key, direct withdrawal) plus 1 legit control invoice. Each row shows the contract custom error and links to the Foundry test that proves it. Preview mode uses a TS mirror of the contract rules (vitest-covered); with a live deployment it uses gasless `eth_call` simulation.
 
 ### Story covered in the demo (`bash scripts/demo-local.sh`)
 
@@ -56,8 +59,8 @@ Giving an autonomous AI agent a funded hot wallet puts a treasury one prompt inj
 | Criterion (Weight) | How Leash addresses it | Verifiable evidence |
 |---|---|---|
 | **Demo (10)** | Captioned 1080p walkthrough video, live interactive preview on GitHub Pages, and a 1-command deterministic local E2E runner covering invoices, HTTP 402, rogue-agent reverts, approval, and revocation. | [docs/demo/leash-demo.mp4](docs/demo/leash-demo.mp4), [live preview](https://tranhoaiphu.github.io/leash/), [`scripts/demo-local.sh`](scripts/demo-local.sh), [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) |
-| **Docs (10)** | Architecture and state-transition Mermaid diagrams, threat-to-test security matrix, contract & TypeScript API reference, environment variable guide, local quickstart, and Aevum deploy instructions. | `README.md`, [`docs/SECURITY.md`](docs/SECURITY.md), [`NOTICE.md`](NOTICE.md), [`.env.example`](.env.example) |
-| **UX (15)** | Visual-first dark/light UI (Geist, one emerald accent, Tailwind v4 + Radix/shadcn primitives, `motion`): product-widget hero, animated Owner → MandateVault → Agent → Payee flow, guardrail bento grid, landing copy ≤150 words, one-click **Try demo**, status-badged invoice table, audit timeline, toasts, Lighthouse 100/100/100/100, 375–1440px responsive. | [`web/src/`](web/src/), [`web/DESIGN.md`](web/DESIGN.md), [`docs/screenshots/`](docs/screenshots/) |
+| **Docs (10)** | Architecture and state-transition Mermaid diagrams, threat-to-test security matrix, sourced comparison vs. agent-wallet alternatives, contract & TypeScript API reference, environment variable guide, local quickstart, and Aevum deploy instructions. | `README.md`, [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/comparison.md`](docs/comparison.md), [`NOTICE.md`](NOTICE.md), [`.env.example`](.env.example) |
+| **UX (15)** | Visual-first UI (Geist, Tailwind v4 + Radix/shadcn, `motion`) in **10 languages** and **7 WCAG-AA themes**: product-widget hero, animated mandate flow, one-click **Attack Lab** and **Try demo**, policy templates, spend analytics chart (with table fallback), status-badged invoices, audit timeline, Lighthouse 100/100/100/100, 375–1440px with zero text overflow in every language. | [`web/src/`](web/src/), [`web/DESIGN.md`](web/DESIGN.md), [`docs/screenshots/`](docs/screenshots/) |
 | **Innovation (20)** | Separates vault custody from a zero-`tUSD8` agent session key via on-chain spending mandates (`MandateVault`), pairs it with ASCII-enforced Confirmation of Payee (`PayeeRegistry` + `InvoiceBook`), reserves escrow on threshold escalation (`reservedOf`), and routes HTTP 402 per-call API payments through the same mandate caps. | [`contracts/src/MandateVault.sol`](contracts/src/MandateVault.sol), [`contracts/src/PayeeRegistry.sol`](contracts/src/PayeeRegistry.sol), [`agent/src/demo-x402.ts`](agent/src/demo-x402.ts) |
 | **Technical (15)** | Three Shanghai-EVM Solidity 0.8.24 contracts (compatible with Aevum's EVM rules), 31 Foundry unit and fuzz tests (including a 512-run spend-bound invariant), 5 agent policy unit tests, typed `viem` integration across `agent/` and `web/`, and GitHub Actions CI running contracts, agent, web build, and full local E2E. | [`contracts/test/`](contracts/test/), [`agent/src/policy.test.ts`](agent/src/policy.test.ts), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | **Utility (15)** | Practical accounts-payable and pay-per-call compute settlement for AI agents in `tUSD8`: routine invoices settle automatically, large renewals queue for human sign-off, and `payInvoice` / `fetchWithMandate` expose a drop-in TypeScript library for agent runtimes. | [`agent/src/leash.ts`](agent/src/leash.ts), [`agent/src/paid-api.ts`](agent/src/paid-api.ts), [`agent/src/owner.ts`](agent/src/owner.ts) |
@@ -123,7 +126,7 @@ docs/         SECURITY.md, DEMO_SCRIPT.md, demo video & poster, UI screenshots
 
 ## Security model
 
-Full threat matrix, actor permissions, and residual risks are documented in [**docs/SECURITY.md**](docs/SECURITY.md).
+Full threat matrix, actor permissions, and residual risks are documented in [**docs/SECURITY.md**](docs/SECURITY.md). For an architectural comparison against Coinbase CDP, Privy, Turnkey, Safe Allowance Module, Crossmint, Payman AI, and Skyfire, see [**docs/comparison.md**](docs/comparison.md).
 
 | Guardrail | Enforced where | Threat prevented |
 |---|---|---|

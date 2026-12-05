@@ -62,10 +62,14 @@ jobs:
           npm -w agent test
           npm -w agent run typecheck
 
-      - name: Build web (Pages target)
+      - name: Lint, test, and build web (Pages target)
         env:
           VITE_CHAIN_ID: "44005"
-        run: npm -w web run build
+        run: |
+          npm -w web run lint:i18n
+          npm -w web run lint:contrast
+          npm -w web test
+          npm -w web run build
 
       - name: Run local end-to-end demo
         run: bash scripts/demo-local.sh
