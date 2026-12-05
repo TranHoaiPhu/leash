@@ -1,13 +1,29 @@
+import {
+  AlertTriangle,
+  ArrowDownToLine,
+  CheckCircle2,
+  Clock,
+  KeyRound,
+  Receipt,
+  RefreshCw,
+  ScrollText,
+  Search,
+  ShieldOff,
+  Store,
+} from "lucide-react";
 import { useMemo, useState } from "react";
-import { AlertTriangle, RefreshCw, ScrollText, Search } from "lucide-react";
-import { chain } from "../config.ts";
-import type { FeedCategory, FeedItem } from "../data.ts";
-import { EmptyState, SkeletonRows, StatusTag, TxRef, type Tone } from "./Primitives.tsx";
+import { EmptyState, SkeletonRows, TxRef } from "./Primitives.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
+import { Button } from "@/components/ui/button.tsx";
+import { Card } from "@/components/ui/card.tsx";
+import { Input } from "@/components/ui/input.tsx";
+import type { FeedCategory, FeedItem } from "@/data.ts";
+import { cn } from "@/lib/utils.ts";
 
 type AuditFilter = "all" | FeedCategory;
 
-const FILTER_LABELS: [AuditFilter, string][] = [
-  ["all", "All events"],
+const FILTERS: [AuditFilter, string][] = [
+  ["all", "All"],
   ["payment", "Payments"],
   ["approval", "Approvals"],
   ["mandate", "Mandates"],
@@ -15,13 +31,6 @@ const FILTER_LABELS: [AuditFilter, string][] = [
   ["invoice", "Invoices"],
   ["payee", "Payees"],
 ];
-
-function kindToTone(kind: FeedItem["kind"]): Tone {
-  if (kind === "ok") return "success";
-  if (kind === "warn") return "warning";
-  if (kind === "danger") return "danger";
-  return "info";
-}
 
 function inferCategory(item: FeedItem): FeedCategory {
   if (item.category) return item.category;
@@ -31,6 +40,25 @@ function inferCategory(item: FeedItem): FeedCategory {
   if (item.title.includes("Invoice")) return "invoice";
   if (item.title.includes("Payee")) return "payee";
   return "vault";
+}
+
+function kindToTone(kind: FeedItem["kind"]): "paid" | "pending" | "blocked" | "rejected" {
+  if (kind === "ok") return "paid";
+  if (kind === "warn") return "pending";
+  if (kind === "danger") return "blocked";
+  return "rejected";
+}
+
+function EventIcon({ item }: { item: FeedItem }) {
+  const cat = inferCategory(item);
+  if (item.kind === "danger") return <ShieldOff className="h-4 w-4" aria-hidden="true" />;
+  if (item.kind === "warn") return <Clock className="h-4 w-4" aria-hidden="true" />;
+  if (cat === "payment") return <CheckCircle2 className="h-4 w-4" aria-hidden="true" />;
+  if (cat === "mandate") return <KeyRound className="h-4 w-4" aria-hidden="true" />;
+  if (cat === "vault") return <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />;
+  if (cat === "invoice") return <Receipt className="h-4 w-4" aria-hidden="true" />;
+  if (cat === "payee") return <Store className="h-4 w-4" aria-hidden="true" />;
+  return <ScrollText className="h-4 w-4" aria-hidden="true" />;
 }
 
 export function AuditView({
@@ -59,9 +87,7 @@ export function AuditView({
       invoice: 0,
       payee: 0,
     };
-    for (const item of items ?? []) {
-      map[inferCategory(item)] += 1;
-    }
+    for (const item of items ?? []) map[inferCategory(item)] += 1;
     return map;
   }, [items]);
 
@@ -75,152 +101,143 @@ export function AuditView({
         item.title.toLowerCase().includes(q) ||
         item.detail.toLowerCase().includes(q) ||
         item.tx.toLowerCase().includes(q) ||
-        String(item.block).includes(q) ||
-        (item.badge ?? "").toLowerCase().includes(q)
+        String(item.block).includes(q)
       );
     });
   }, [items, filter, query]);
 
   return (
-    <section className="panel" aria-labelledby="audit-heading">
-      <div className="panel-head">
-        <div>
-          <h2 id="audit-heading" className="panel-title">
-            <ScrollText size={16} strokeWidth={1.9} className="panel-title-icon" />
-            On-chain audit log
-            {items && (
-              <StatusTag tone="neutral" dot={false}>
-                {items.length} events
-              </StatusTag>
-            )}
-          </h2>
-          <p className="panel-sub">
-            {isDemo
-              ? "Reconstructed from simulated MandateVault, InvoiceBook, and PayeeRegistry logs matching QDay Aevum (44005)."
-              : `Read directly from ${chain.name} event logs — every grant, payment, escalation, approval, and revocation.`}
-          </p>
-        </div>
-
-        <button type="button" className="btn btn-secondary btn-sm" onClick={onRefresh} disabled={loading}>
-          <RefreshCw size={13} strokeWidth={2} className={loading ? "spin" : undefined} />
-          Refresh
-        </button>
-      </div>
-
-      <div className="toolbar">
-        <div className="filter-pills" role="tablist" aria-label="Audit event categories">
-          {FILTER_LABELS.map(([key, label]) => (
+    <div className="space-y-5">
+      {/* Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Audit categories">
+          {FILTERS.map(([key, label]) => (
             <button
               key={key}
               type="button"
               role="tab"
               aria-selected={filter === key}
-              className={`filter-pill ${filter === key ? "active" : ""}`}
               onClick={() => setFilter(key)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                filter === key
+                  ? "border-accent-border bg-accent-soft text-accent"
+                  : "border-line bg-surface text-secondary hover:text-ink hover:bg-recessed",
+              )}
             >
-              {label}
-              <span className="filter-count tabular">{counts[key]}</span>
+              <span>{label}</span>
+              <span className="font-mono text-[11px] opacity-75 tabular">{counts[key]}</span>
             </button>
           ))}
         </div>
 
-        <div className="search-wrap">
-          <Search size={14} strokeWidth={1.9} className="search-icon" aria-hidden="true" />
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search handle, mandate, block, tx…"
-            aria-label="Search audit log"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 sm:w-52 sm:flex-none">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted"
+              aria-hidden="true"
+            />
+            <Input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search tx, block, handle…"
+              aria-label="Search audit log"
+              className="h-9 pl-8 text-xs"
+            />
+          </div>
+
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={onRefresh}
+            disabled={loading}
+            aria-label="Refresh audit timeline"
+          >
+            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden="true" />
+          </Button>
         </div>
       </div>
 
-      {error && (
-        <EmptyState
-          icon={<AlertTriangle size={18} strokeWidth={1.8} />}
-          title="Could not read event logs"
-          description={error}
-          action={
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onRefresh}>
-              Retry
-            </button>
-          }
-        />
-      )}
+      {/* Vertical Timeline */}
+      <Card className="p-5 sm:p-6">
+        {error ? (
+          <EmptyState
+            icon={<AlertTriangle className="h-5 w-5" />}
+            title="Could not load events"
+            subtitle={error}
+            action={
+              <Button variant="secondary" size="sm" onClick={onRefresh}>
+                Retry
+              </Button>
+            }
+          />
+        ) : !items ? (
+          <SkeletonRows count={6} />
+        ) : filtered.length === 0 ? (
+          <EmptyState
+            icon={<ScrollText className="h-5 w-5" />}
+            title="No matching events"
+            action={
+              filter !== "all" || query ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setFilter("all");
+                    setQuery("");
+                  }}
+                >
+                  Clear filters
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <ol className="relative space-y-4 before:absolute before:left-[17px] before:top-3 before:bottom-3 before:w-px before:bg-line">
+            {filtered.map((item) => {
+              const tone = kindToTone(item.kind);
+              return (
+                <li key={item.key} className="relative pl-12">
+                  {/* Timeline icon node */}
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      "absolute left-0 top-1 inline-flex h-9 w-9 items-center justify-center rounded-xl border",
+                      tone === "paid" && "border-[var(--tone-ok-border)] bg-[var(--tone-ok-bg)] text-[var(--tone-ok-fg)]",
+                      tone === "pending" && "border-[var(--tone-warn-border)] bg-[var(--tone-warn-bg)] text-[var(--tone-warn-fg)]",
+                      tone === "blocked" && "border-[var(--tone-danger-border)] bg-[var(--tone-danger-bg)] text-[var(--tone-danger-fg)]",
+                      tone === "rejected" && "border-line-strong bg-recessed text-secondary",
+                    )}
+                  >
+                    <EventIcon item={item} />
+                  </span>
 
-      {!error && !items && <SkeletonRows count={6} />}
+                  <div className="rounded-xl border border-line bg-recessed/45 px-4 py-3 hover:border-line-strong transition-colors">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="text-sm font-medium text-ink">{item.title}</span>
+                        <Badge tone={tone}>{item.badge ?? item.eventName ?? "Event"}</Badge>
+                      </div>
 
-      {!error && items && filtered.length === 0 && (
-        <EmptyState
-          icon={<ScrollText size={18} strokeWidth={1.7} />}
-          title="No audit events match this view"
-          description="Try selecting a different category or clearing your search query."
-          action={
-            (filter !== "all" || query) && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setFilter("all");
-                  setQuery("");
-                }}
-              >
-                Clear filters
-              </button>
-            )
-          }
-        />
-      )}
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <span className="font-mono text-xs text-muted tabular">
+                          #{item.block.toString()}
+                        </span>
+                        <TxRef hash={item.tx} simulated={item.simulated || isDemo} />
+                      </div>
+                    </div>
 
-      {!error && items && filtered.length > 0 && (
-        <>
-          <div className="table-wrap desktop-only">
-            <table className="data-table audit-table">
-              <thead>
-                <tr>
-                  <th className="col-badge">Event</th>
-                  <th>Summary</th>
-                  <th>Details</th>
-                  <th className="col-num">Block</th>
-                  <th className="col-tx">Transaction</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((item) => (
-                  <tr key={item.key}>
-                    <td className="col-badge">
-                      <StatusTag tone={kindToTone(item.kind)}>{item.badge ?? item.eventName ?? "Event"}</StatusTag>
-                    </td>
-                    <td className="cell-strong">{item.title}</td>
-                    <td className="cell-muted audit-detail">{item.detail}</td>
-                    <td className="col-num mono tabular text-muted">#{item.block.toString()}</td>
-                    <td className="col-tx">
-                      <TxRef hash={item.tx} simulated={item.simulated || isDemo} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="mobile-cards mobile-only">
-            {filtered.map((item) => (
-              <div key={item.key} className="mobile-card">
-                <div className="mobile-card-top">
-                  <StatusTag tone={kindToTone(item.kind)}>{item.badge ?? item.eventName ?? "Event"}</StatusTag>
-                  <span className="mono text-muted">#{item.block.toString()}</span>
-                </div>
-                <div className="cell-strong">{item.title}</div>
-                <div className="cell-muted">{item.detail}</div>
-                <div className="mobile-card-foot">
-                  <TxRef hash={item.tx} simulated={item.simulated || isDemo} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-    </section>
+                    {item.detail ? (
+                      <p className="mt-1 text-xs text-secondary truncate">{item.detail}</p>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </Card>
+    </div>
   );
 }

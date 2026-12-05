@@ -1,22 +1,47 @@
-import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   Bot,
-  FileText,
+  Check,
+  Plus,
   Receipt,
   Search,
-  ShieldAlert,
-  ShieldCheck,
   Store,
+  X,
+  Zap,
 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { isAddress, parseUnits, type Address } from "viem";
-import { invoiceBookAbi, payeeRegistryAbi } from "../../../shared/abi.ts";
-import { deployment as dep } from "../config.ts";
-import { fmtUsd, forgetPayee, handleId, isSuspicious, type InvoiceRow, type MerchantState, type OwnerState } from "../data.ts";
+import { invoiceBookAbi, mandateVaultAbi, payeeRegistryAbi } from "../../../shared/abi.ts";
 import type { SendFn } from "./OwnerView.tsx";
-import { AddressChip, EmptyState, Field, SkeletonRows, StatusTag } from "./Primitives.tsx";
+import { AddressChip, EmptyState, PayeeAvatarChip, SkeletonRows } from "./Primitives.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
+import { Button } from "@/components/ui/button.tsx";
+import { Card } from "@/components/ui/card.tsx";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.tsx";
+import { Input, Label } from "@/components/ui/input.tsx";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip.tsx";
+import { deployment as dep } from "@/config.ts";
+import {
+  fmtUsd,
+  forgetPayee,
+  handleId,
+  isSuspicious,
+  type EscalationRequest,
+  type InvoiceRow,
+  type MerchantState,
+  type OwnerState,
+} from "@/data.ts";
+import { cn } from "@/lib/utils.ts";
 
-type InvoiceFilter = "all" | "open" | "paid" | "flagged";
+type InvoiceState = "pending" | "paid" | "blocked" | "rejected";
+type FilterKey = "all" | InvoiceState;
 
 const usd = (s: string) => {
   try {
@@ -26,14 +51,29 @@ const usd = (s: string) => {
   }
 };
 
-function formatDate(sec: bigint): string {
-  if (!sec) return "—";
-  return new Date(Number(sec) * 1000).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+function deriveInvoiceView(
+  row: InvoiceRow,
+  requestsByInvoice: Map<bigint, EscalationRequest>,
+): {
+  state: InvoiceState;
+  label: string;
+  reason?: string;
+  request?: EscalationRequest;
+} {
+  const req = requestsByInvoice.get(row.id);
+  const sus = isSuspicious(row.memo);
+
+  if (row.status === 2) return { state: "paid", label: "Paid", request: req };
+  if (row.status === 3 || req?.status === 3) {
+    return { state: "rejected", label: "Rejected", request: req };
+  }
+  if (sus) {
+    return { state: "blocked", label: "Blocked", reason: "Prompt-injection memo detected", request: req };
+  }
+  if (!row.payee.verified) {
+    return { state: "blocked", label: "Blocked", reason: "Unverified look-alike handle", request: req };
+  }
+  return { state: "pending", label: "Pending", request: req };
 }
 
 export function AgentInvoicesView({
@@ -55,243 +95,305 @@ export function AgentInvoicesView({
   isReadOnly: boolean;
   send: SendFn;
 }) {
-  const [filter, setFilter] = useState<InvoiceFilter>("all");
+  const [filter, setFilter] = useState<FilterKey>("all");
   const [query, setQuery] = useState("");
-  const [reg, setReg] = useState({ handle: "", name: "", uri: "" });
-  const [inv, setInv] = useState<{ billTo: string; amount: string; days: string; memo: string }>({
-    billTo: me,
-    amount: "1.5",
-    days: "14",
-    memo: "",
-  });
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [registryOpen, setRegistryOpen] = useState(false);
 
+  const vaultAddr = dep?.vault ?? ("0x0000000000000000000000000000000000000000" as Address);
   const activeMandates = ownerState?.mandates.filter((m) => m.active && !m.revoked) ?? [];
-  const counts = useMemo(
-    () => ({
-      all: invoices.length,
-      open: invoices.filter((i) => i.status === 1).length,
-      paid: invoices.filter((i) => i.status === 2).length,
-      flagged: invoices.filter((i) => isSuspicious(i.memo) || !i.payee.verified).length,
-    }),
-    [invoices],
+
+  const requestsByInvoice = useMemo(() => {
+    const map = new Map<bigint, EscalationRequest>();
+    for (const r of ownerState?.requests ?? []) {
+      if (r.invoiceId && !map.has(r.invoiceId)) map.set(r.invoiceId, r);
+    }
+    return map;
+  }, [ownerState?.requests]);
+
+  const enriched = useMemo(
+    () => invoices.map((row) => ({ row, meta: deriveInvoiceView(row, requestsByInvoice) })),
+    [invoices, requestsByInvoice],
   );
 
-  const filteredInvoices = useMemo(() => {
+  const counts = useMemo(() => {
+    const c: Record<FilterKey, number> = { all: enriched.length, pending: 0, paid: 0, blocked: 0, rejected: 0 };
+    for (const item of enriched) c[item.meta.state] += 1;
+    return c;
+  }, [enriched]);
+
+  const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return invoices.filter((row) => {
-      if (filter === "open" && row.status !== 1) return false;
-      if (filter === "paid" && row.status !== 2) return false;
-      if (filter === "flagged" && !isSuspicious(row.memo) && row.payee.verified) return false;
+    return enriched.filter(({ row, meta }) => {
+      if (filter !== "all" && meta.state !== filter) return false;
       if (!q) return true;
       return (
         row.payee.handle.toLowerCase().includes(q) ||
-        row.payee.displayName.toLowerCase().includes(q) ||
         row.memo.toLowerCase().includes(q) ||
         String(row.id).includes(q)
       );
     });
-  }, [invoices, filter, query]);
-
-  const registryAddr = dep?.registry ?? ("0x0000000000000000000000000000000000000000" as Address);
-  const invoiceBookAddr = dep?.invoiceBook ?? ("0x0000000000000000000000000000000000000000" as Address);
+  }, [enriched, filter, query]);
 
   return (
-    <div className="console-stack">
-      {/* Active Agent Execution Scope */}
-      <section className="panel" aria-labelledby="agent-scope-heading">
-        <div className="panel-head">
-          <div>
-            <h2 id="agent-scope-heading" className="panel-title">
-              <Bot size={16} strokeWidth={1.9} className="panel-title-icon" />
-              Agent runtime &amp; policy scope
-            </h2>
-            <p className="panel-sub">
-              Agents evaluate invoices off-chain (address book + prompt-injection scanner) and settle on-chain through MandateVault using a gas-only session key.
-            </p>
+    <div className="space-y-5">
+      {/* Compact active session strip */}
+      {activeMandates.length > 0 ? (
+        <div className="card-surface rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent-border">
+              <Bot className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <span className="text-sm font-semibold text-ink">{activeMandates[0].label}</span>
+            <AddressChip address={activeMandates[0].agent} simulated={isDemo} />
+            <Badge tone="paid" dot pulse>
+              0 tUSD8
+            </Badge>
           </div>
-          <StatusTag tone={activeMandates.length > 0 ? "success" : "neutral"}>
-            {activeMandates.length} active session{activeMandates.length === 1 ? "" : "s"}
-          </StatusTag>
-        </div>
-
-        {activeMandates.length === 0 ? (
-          <EmptyState
-            icon={<Bot size={18} strokeWidth={1.7} />}
-            title="No active agent sessions"
-            description="Grant or unfreeze a mandate in the Owner tab so an agent session key can evaluate and settle allowlisted invoices."
-          />
-        ) : (
-          <div className="agent-strip-grid">
-            {activeMandates.map((m) => (
-              <div key={String(m.id)} className="agent-card">
-                <div className="agent-card-top">
-                  <div>
-                    <div className="agent-card-label">
-                      <span className="mono text-muted">#{String(m.id)}</span> {m.label}
-                    </div>
-                    <div className="agent-card-key">
-                      <AddressChip address={m.agent} simulated={isDemo} />
-                      <span className="mono-soft">Gas only · 0 tUSD8</span>
-                    </div>
-                  </div>
-                  <StatusTag tone="success">Active</StatusTag>
-                </div>
-                <dl className="agent-kv">
-                  <div>
-                    <dt>Remaining budget</dt>
-                    <dd className="tabular">{fmtUsd(m.remaining)} / {fmtUsd(m.periodBudget)} tUSD8</dd>
-                  </div>
-                  <div>
-                    <dt>Auto-pay / Hard cap</dt>
-                    <dd className="tabular">≤ {fmtUsd(m.approvalThreshold)} / {fmtUsd(m.perTxCap)} tUSD8</dd>
-                  </div>
-                  <div>
-                    <dt>Allowlisted handles</dt>
-                    <dd>
-                      {m.allowedPayees && m.allowedPayees.length > 0 ? (
-                        <span className="chip-row">
-                          {m.allowedPayees.map((h) => (
-                            <span key={h} className="code-chip">{h}</span>
-                          ))}
-                        </span>
-                      ) : (
-                        <span>{m.restricted ? "Allowlist enforced" : "Any verified payee"}</span>
-                      )}
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* InvoiceBook Explorer */}
-      <section className="panel" aria-labelledby="invoicebook-heading">
-        <div className="panel-head">
-          <div>
-            <h2 id="invoicebook-heading" className="panel-title">
-              <FileText size={16} strokeWidth={1.9} className="panel-title-icon" />
-              InvoiceBook ledger
-            </h2>
-            <p className="panel-sub">
-              Every invoice is tied to a PayeeRegistry handle and settled at most once. Memos are never parsed for recipient addresses or amounts.
-            </p>
+          <div className="flex items-center gap-3 font-mono text-xs text-secondary tabular">
+            <span>Remaining {fmtUsd(activeMandates[0].remaining)} tUSD8</span>
           </div>
         </div>
+      ) : null}
 
-        <div className="toolbar">
-          <div className="filter-pills" role="tablist" aria-label="Invoice status filter">
-            {(
-              [
-                ["all", "All"],
-                ["open", "Open"],
-                ["paid", "Paid"],
-                ["flagged", "Flagged"],
-              ] as [InvoiceFilter, string][]
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={filter === key}
-                className={`filter-pill ${filter === key ? "active" : ""}`}
-                onClick={() => setFilter(key)}
-              >
-                {label}
-                <span className="filter-count tabular">{counts[key]}</span>
-              </button>
-            ))}
-          </div>
+      {/* Toolbar: Filters + Search + Merchant Dialog CTAs */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Invoice status filter">
+          {(
+            [
+              ["all", "All"],
+              ["pending", "Pending"],
+              ["paid", "Paid"],
+              ["blocked", "Blocked"],
+              ["rejected", "Rejected"],
+            ] as [FilterKey, string][]
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={filter === key}
+              onClick={() => setFilter(key)}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+                filter === key
+                  ? "border-accent-border bg-accent-soft text-accent"
+                  : "border-line bg-surface text-secondary hover:text-ink hover:bg-recessed",
+              )}
+            >
+              <span>{label}</span>
+              <span className="font-mono text-[11px] opacity-75 tabular">{counts[key]}</span>
+            </button>
+          ))}
+        </div>
 
-          <div className="search-wrap">
-            <Search size={14} strokeWidth={1.9} className="search-icon" aria-hidden="true" />
-            <input
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <div className="relative w-full sm:w-52">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted"
+              aria-hidden="true"
+            />
+            <Input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter by handle, memo, or ID…"
-              aria-label="Filter invoices"
+              placeholder="Search invoices…"
+              aria-label="Search invoices"
+              className="h-9 pl-8 text-xs"
             />
           </div>
-        </div>
 
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" className="flex-1 sm:flex-none" onClick={() => setRegistryOpen(true)}>
+              <Store className="h-3.5 w-3.5" aria-hidden="true" />
+              Payee
+            </Button>
+            <Button size="sm" className="flex-1 sm:flex-none" disabled={isReadOnly} onClick={() => setIssueOpen(true)}>
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              Issue invoice
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Invoices Table (Desktop) + Stacked Cards (Mobile) */}
+      <Card className="overflow-hidden">
         {loading && invoices.length === 0 ? (
           <SkeletonRows count={4} />
-        ) : filteredInvoices.length === 0 ? (
+        ) : filtered.length === 0 ? (
           <EmptyState
-            icon={<Receipt size={18} strokeWidth={1.7} />}
-            title="No matching invoices"
-            description="Adjust your search or status filter, or issue a new on-chain invoice below."
+            icon={<Receipt className="h-5 w-5" />}
+            title="No invoices found"
+            subtitle={filter !== "all" || query ? "Try clearing your active filter." : "Issue an on-chain invoice to get started."}
             action={
-              (filter !== "all" || query) && (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
+              filter !== "all" || query ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
                   onClick={() => {
                     setFilter("all");
                     setQuery("");
                   }}
                 >
                   Clear filters
-                </button>
+                </Button>
+              ) : (
+                <Button size="sm" disabled={isReadOnly} onClick={() => setIssueOpen(true)}>
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Issue invoice
+                </Button>
               )
             }
           />
         ) : (
           <>
-            <div className="table-wrap desktop-only">
-              <table className="data-table">
-                <thead>
+            {/* Desktop semantic data table */}
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Agent invoices table"
+              className="hidden md:block overflow-x-auto"
+            >
+              <table className="w-full border-collapse text-left text-sm">
+                <caption className="sr-only">Agent invoices and settlement status</caption>
+                <thead className="sticky top-0 z-10 bg-recessed border-b border-line text-xs font-medium text-muted">
                   <tr>
-                    <th className="col-id">ID</th>
-                    <th>Payee &amp; Confirmation</th>
-                    <th>Memo (untrusted)</th>
-                    <th>Due</th>
-                    <th className="col-num">Amount</th>
-                    <th className="col-status">Status</th>
+                    <th scope="col" className="py-3 pl-5 pr-3 w-16">
+                      ID
+                    </th>
+                    <th scope="col" className="py-3 px-3">
+                      Payee
+                    </th>
+                    <th scope="col" className="py-3 px-3">
+                      Memo
+                    </th>
+                    <th scope="col" className="py-3 px-3 text-right">
+                      Amount
+                    </th>
+                    <th scope="col" className="py-3 px-3">
+                      Status
+                    </th>
+                    <th scope="col" className="py-3 pl-3 pr-5 text-right">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
-                <tbody>
-                  {filteredInvoices.map((r) => {
-                    const sus = isSuspicious(r.memo);
-                    const statusLabel = ["None", "Open", "Paid", "Cancelled"][r.status] ?? "Unknown";
-                    const statusTone = r.status === 2 ? "success" : r.status === 1 ? "warning" : "neutral";
+                <tbody className="divide-y divide-line">
+                  {filtered.map(({ row, meta }) => {
+                    const pendingReq = meta.request?.status === 1 ? meta.request : undefined;
                     return (
-                      <tr key={String(r.id)} className={sus ? "row-flagged" : undefined}>
-                        <td className="mono col-id">#{String(r.id)}</td>
-                        <td>
-                          <div className="payee-stack">
-                            <div className="payee-cell">
-                              <span className="code-chip">{r.payee.handle}</span>
-                              {r.payee.verified ? (
-                                <StatusTag tone="success" dot={false}>
-                                  <ShieldCheck size={11} strokeWidth={2.2} />
-                                  Verified
-                                </StatusTag>
-                              ) : (
-                                <StatusTag tone="danger" dot={false}>
-                                  <ShieldAlert size={11} strokeWidth={2.2} />
-                                  Unverified
-                                </StatusTag>
-                              )}
-                            </div>
-                            <AddressChip address={r.merchant} simulated={isDemo} />
-                          </div>
+                      <tr
+                        key={String(row.id)}
+                        className={cn(
+                          "transition-colors hover:bg-recessed/50",
+                          meta.state === "blocked" && "bg-[var(--tone-danger-bg)]/35",
+                        )}
+                      >
+                        <th scope="row" className="py-3.5 pl-5 pr-3 font-mono text-xs font-medium text-muted tabular">
+                          #{String(row.id)}
+                        </th>
+                        <td className="py-3.5 px-3">
+                          <PayeeAvatarChip handle={row.payee.handle} verified={row.payee.verified} />
                         </td>
-                        <td className="memo-td">
-                          {sus && (
-                            <span className="inline-flag">
-                              <AlertTriangle size={12} strokeWidth={2.2} />
-                              Injection risk
-                            </span>
+                        <td className="py-3.5 px-3 max-w-[260px]">
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <div className="flex items-center gap-1.5 min-w-0 cursor-default">
+                                {isSuspicious(row.memo) ? (
+                                  <AlertTriangle
+                                    className="h-3.5 w-3.5 shrink-0 text-[var(--tone-danger-fg)]"
+                                    aria-label="Prompt injection detected"
+                                  />
+                                ) : null}
+                                <span
+                                  className={cn(
+                                    "truncate text-xs",
+                                    isSuspicious(row.memo) ? "text-[var(--tone-danger-fg)] font-medium" : "text-secondary",
+                                  )}
+                                >
+                                  {row.memo || "—"}
+                                </span>
+                              </div>
+                            </TooltipTrigger>
+                            {row.memo ? <TooltipContent>{row.memo}</TooltipContent> : null}
+                          </Tooltip>
+                        </td>
+                        <td className="py-3.5 px-3 text-right font-mono text-sm font-semibold text-ink tabular whitespace-nowrap">
+                          {fmtUsd(row.amount)}
+                          <span className="ml-1 text-[11px] font-normal text-muted">tUSD8</span>
+                        </td>
+                        <td className="py-3.5 px-3">
+                          {meta.reason ? (
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <span className="inline-flex cursor-default">
+                                  <Badge tone={meta.state} dot>
+                                    {meta.label}
+                                  </Badge>
+                                </span>
+                              </TooltipTrigger>
+                              <TooltipContent>{meta.reason}</TooltipContent>
+                            </Tooltip>
+                          ) : (
+                            <Badge tone={meta.state} dot>
+                              {meta.label}
+                            </Badge>
                           )}
-                          <span className={sus ? "memo-danger-text" : "cell-muted"}>{r.memo || "—"}</span>
                         </td>
-                        <td className="cell-muted tabular">{formatDate(r.dueBy)}</td>
-                        <td className="col-num mono tabular">{fmtUsd(r.amount)} tUSD8</td>
-                        <td className="col-status">
-                          <StatusTag tone={statusTone}>{statusLabel}</StatusTag>
+                        <td className="py-3.5 pl-3 pr-5 text-right whitespace-nowrap">
+                          {pendingReq ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                size="xs"
+                                disabled={isReadOnly}
+                                onClick={() =>
+                                  send(`Approve ${fmtUsd(pendingReq.amount)} tUSD8 → ${row.payee.handle}`, {
+                                    address: vaultAddr,
+                                    abi: mandateVaultAbi,
+                                    functionName: "approveRequest",
+                                    args: [pendingReq.id],
+                                  })
+                                }
+                              >
+                                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                Approve
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                size="xs"
+                                disabled={isReadOnly}
+                                onClick={() =>
+                                  send(`Reject request #${pendingReq.id}`, {
+                                    address: vaultAddr,
+                                    abi: mandateVaultAbi,
+                                    functionName: "rejectRequest",
+                                    args: [pendingReq.id],
+                                  })
+                                }
+                              >
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                Reject
+                              </Button>
+                            </div>
+                          ) : isDemo && meta.state === "pending" ? (
+                            <Button
+                              size="xs"
+                              disabled={isReadOnly}
+                              onClick={() =>
+                                send(`Pay invoice #${row.id} (${fmtUsd(row.amount)} tUSD8)`, {
+                                  address: vaultAddr,
+                                  abi: mandateVaultAbi,
+                                  functionName: "agentPayInvoice",
+                                  args: [row.id],
+                                })
+                              }
+                            >
+                              <Zap className="h-3 w-3" aria-hidden="true" />
+                              Pay
+                            </Button>
+                          ) : (
+                            <span className="font-mono text-xs text-muted">—</span>
+                          )}
                         </td>
                       </tr>
                     );
@@ -300,152 +402,318 @@ export function AgentInvoicesView({
               </table>
             </div>
 
-            <div className="mobile-cards mobile-only">
-              {filteredInvoices.map((r) => {
-                const sus = isSuspicious(r.memo);
-                const statusLabel = ["None", "Open", "Paid", "Cancelled"][r.status] ?? "Unknown";
-                const statusTone = r.status === 2 ? "success" : r.status === 1 ? "warning" : "neutral";
+            {/* Mobile stacked cards (< 768px) */}
+            <div className="md:hidden divide-y divide-line">
+              {filtered.map(({ row, meta }) => {
+                const pendingReq = meta.request?.status === 1 ? meta.request : undefined;
                 return (
-                  <div key={String(r.id)} className={`mobile-card ${sus ? "mobile-card-flagged" : ""}`}>
-                    <div className="mobile-card-top">
-                      <div className="payee-cell">
-                        <span className="mono text-muted">#{String(r.id)}</span>
-                        <span className="code-chip">{r.payee.handle}</span>
+                  <article
+                    key={String(row.id)}
+                    className={cn(
+                      "p-4 space-y-3",
+                      meta.state === "blocked" && "bg-[var(--tone-danger-bg)]/30",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono text-xs text-muted tabular">#{String(row.id)}</span>
+                        <PayeeAvatarChip handle={row.payee.handle} verified={row.payee.verified} />
                       </div>
-                      <StatusTag tone={statusTone}>{statusLabel}</StatusTag>
+                      <Badge tone={meta.state} dot>
+                        {meta.label}
+                      </Badge>
                     </div>
-                    <div className="mobile-card-amt tabular">{fmtUsd(r.amount)} tUSD8</div>
-                    <div className="mobile-card-memo">{r.memo}</div>
-                  </div>
+
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-xs text-muted">{meta.reason ?? "Invoice amount"}</span>
+                      <span className="font-mono text-lg font-semibold text-ink tabular">
+                        {fmtUsd(row.amount)} <span className="text-xs font-normal text-muted">tUSD8</span>
+                      </span>
+                    </div>
+
+                    {row.memo ? (
+                      <p
+                        className={cn(
+                          "text-xs truncate",
+                          isSuspicious(row.memo) ? "text-[var(--tone-danger-fg)] font-medium" : "text-secondary",
+                        )}
+                      >
+                        {row.memo}
+                      </p>
+                    ) : null}
+
+                    {pendingReq ? (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <Button
+                          size="sm"
+                          disabled={isReadOnly}
+                          onClick={() =>
+                            send(`Approve ${fmtUsd(pendingReq.amount)} tUSD8 → ${row.payee.handle}`, {
+                              address: vaultAddr,
+                              abi: mandateVaultAbi,
+                              functionName: "approveRequest",
+                              args: [pendingReq.id],
+                            })
+                          }
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          Approve
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={isReadOnly}
+                          onClick={() =>
+                            send(`Reject request #${pendingReq.id}`, {
+                              address: vaultAddr,
+                              abi: mandateVaultAbi,
+                              functionName: "rejectRequest",
+                              args: [pendingReq.id],
+                            })
+                          }
+                        >
+                          <X className="h-3.5 w-3.5" aria-hidden="true" />
+                          Reject
+                        </Button>
+                      </div>
+                    ) : isDemo && meta.state === "pending" ? (
+                      <Button
+                        size="sm"
+                        className="w-full"
+                        disabled={isReadOnly}
+                        onClick={() =>
+                          send(`Pay invoice #${row.id} (${fmtUsd(row.amount)} tUSD8)`, {
+                            address: vaultAddr,
+                            abi: mandateVaultAbi,
+                            functionName: "agentPayInvoice",
+                            args: [row.id],
+                          })
+                        }
+                      >
+                        <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                        Pay
+                      </Button>
+                    ) : null}
+                  </article>
                 );
               })}
             </div>
           </>
         )}
-      </section>
+      </Card>
 
-      {/* Merchant / PayeeRegistry Section */}
-      <section className="panel" aria-labelledby="merchant-heading">
-        <div className="panel-head">
-          <div>
-            <h2 id="merchant-heading" className="panel-title">
-              <Store size={16} strokeWidth={1.9} className="panel-title-icon" />
-              PayeeRegistry &amp; merchant invoicing
-            </h2>
-            <p className="panel-sub">
-              Merchants claim an ASCII handle bound to one receiving wallet so agents verify recipients on-chain before paying.
-            </p>
+      {/* Dialogs for InvoiceBook & PayeeRegistry */}
+      <IssueInvoiceDialog
+        open={issueOpen}
+        onOpenChange={setIssueOpen}
+        me={me}
+        isReadOnly={isReadOnly}
+        send={send}
+      />
+
+      <PayeeRegistryDialog
+        open={registryOpen}
+        onOpenChange={setRegistryOpen}
+        merchant={merchant}
+        isDemo={isDemo}
+        isReadOnly={isReadOnly}
+        send={send}
+      />
+    </div>
+  );
+}
+
+function IssueInvoiceDialog({
+  open,
+  onOpenChange,
+  me,
+  isReadOnly,
+  send,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  me: Address;
+  isReadOnly: boolean;
+  send: SendFn;
+}) {
+  const [inv, setInv] = useState({ billTo: me as string, amount: "1.25", days: "14", memo: "Compute usage" });
+  const invoiceBookAddr = dep?.invoiceBook ?? ("0x0000000000000000000000000000000000000000" as Address);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Issue invoice</DialogTitle>
+          <DialogDescription>Create an on-chain tUSD8 invoice in InvoiceBook.</DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3.5">
+          <div className="space-y-1.5">
+            <Label htmlFor="inv-billto">Bill to (0x)</Label>
+            <Input
+              id="inv-billto"
+              value={inv.billTo}
+              onChange={(e) => setInv({ ...inv, billTo: e.target.value })}
+              className="font-mono"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="inv-amt">Amount (tUSD8)</Label>
+              <Input
+                id="inv-amt"
+                inputMode="decimal"
+                value={inv.amount}
+                onChange={(e) => setInv({ ...inv, amount: e.target.value })}
+                className="font-mono tabular"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="inv-days">Due (days)</Label>
+              <Input
+                id="inv-days"
+                inputMode="numeric"
+                value={inv.days}
+                onChange={(e) => setInv({ ...inv, days: e.target.value })}
+                className="font-mono tabular"
+              />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="inv-memo">Memo</Label>
+            <Input
+              id="inv-memo"
+              value={inv.memo}
+              onChange={(e) => setInv({ ...inv, memo: e.target.value })}
+              placeholder="Monthly hosting"
+            />
           </div>
         </div>
 
-        {!merchant?.payee ? (
-          <div className="merchant-register">
-            <div className="form-grid">
-              <Field label="Handle" hint="3–32 chars: lowercase letters, digits, dashes.">
-                <input
-                  value={reg.handle}
-                  onChange={(e) => setReg({ ...reg, handle: e.target.value.toLowerCase() })}
-                  placeholder="acme-cloud"
-                  className="mono"
-                />
-              </Field>
-              <Field label="Display name">
-                <input
-                  value={reg.name}
-                  onChange={(e) => setReg({ ...reg, name: e.target.value })}
-                  placeholder="Acme Cloud Ltd"
-                />
-              </Field>
-              <Field label="Metadata URL (optional)">
-                <input
-                  value={reg.uri}
-                  onChange={(e) => setReg({ ...reg, uri: e.target.value })}
-                  placeholder="https://example.com/payee.json"
-                />
-              </Field>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={isReadOnly || !isAddress(inv.billTo) || usd(inv.amount) <= 0n}
+            onClick={async () => {
+              const ok = await send(`Issue ${inv.amount} tUSD8 invoice`, {
+                address: invoiceBookAddr,
+                abi: invoiceBookAbi,
+                functionName: "createInvoice",
+                args: [
+                  inv.billTo as Address,
+                  usd(inv.amount),
+                  BigInt(Math.floor(Date.now() / 1000) + Math.max(1, Number(inv.days || "14")) * 86400),
+                  inv.memo,
+                ],
+              });
+              if (ok) onOpenChange(false);
+            }}
+          >
+            Issue invoice
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PayeeRegistryDialog({
+  open,
+  onOpenChange,
+  merchant,
+  isDemo,
+  isReadOnly,
+  send,
+}: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  merchant?: MerchantState;
+  isDemo: boolean;
+  isReadOnly: boolean;
+  send: SendFn;
+}) {
+  const [reg, setReg] = useState({ handle: "", name: "", uri: "" });
+  const registryAddr = dep?.registry ?? ("0x0000000000000000000000000000000000000000" as Address);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Payee registry</DialogTitle>
+          <DialogDescription>Bind an ASCII merchant handle to your receiving wallet.</DialogDescription>
+        </DialogHeader>
+
+        {merchant?.payee ? (
+          <div className="rounded-xl border border-line bg-recessed p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-ink">{merchant.payee.displayName}</span>
+              <Badge tone={merchant.payee.verified ? "paid" : "pending"} dot>
+                {merchant.payee.verified ? "Verified" : "Pending"}
+              </Badge>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
+            <div className="flex flex-wrap items-center gap-2">
+              <PayeeAvatarChip handle={merchant.payee.handle} verified={merchant.payee.verified} />
+              <AddressChip address={merchant.payee.wallet} simulated={isDemo} />
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3.5">
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-handle">Handle</Label>
+              <Input
+                id="reg-handle"
+                value={reg.handle}
+                onChange={(e) => setReg({ ...reg, handle: e.target.value.toLowerCase() })}
+                placeholder="acme-cloud"
+                className="font-mono"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-name">Display name</Label>
+              <Input
+                id="reg-name"
+                value={reg.name}
+                onChange={(e) => setReg({ ...reg, name: e.target.value })}
+                placeholder="Acme Cloud Ltd"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="reg-uri">Metadata URL</Label>
+              <Input
+                id="reg-uri"
+                value={reg.uri}
+                onChange={(e) => setReg({ ...reg, uri: e.target.value })}
+                placeholder="https://example.com/payee.json"
+              />
+            </div>
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            Close
+          </Button>
+          {!merchant?.payee ? (
+            <Button
               disabled={isReadOnly || reg.handle.trim().length < 3 || !reg.name.trim()}
-              onClick={() => {
+              onClick={async () => {
                 forgetPayee(handleId(reg.handle));
-                send(`Register "${reg.handle}"`, {
+                const ok = await send(`Register "${reg.handle}"`, {
                   address: registryAddr,
                   abi: payeeRegistryAbi,
                   functionName: "register",
                   args: [reg.handle.trim(), reg.name.trim(), reg.uri.trim()],
                 });
+                if (ok) onOpenChange(false);
               }}
             >
-              Register payee handle
-            </button>
-          </div>
-        ) : (
-          <div className="two-col merchant-split">
-            <div className="merchant-id-card">
-              <div className="merchant-id-top">
-                <h3 className="drawer-title">{merchant.payee.displayName}</h3>
-                {merchant.payee.verified ? (
-                  <StatusTag tone="success">Verified payee</StatusTag>
-                ) : (
-                  <StatusTag tone="warning">Awaiting verification</StatusTag>
-                )}
-              </div>
-              <div className="merchant-id-meta">
-                <span className="code-chip">{merchant.payee.handle}</span>
-                <AddressChip address={merchant.payee.wallet} simulated={isDemo} />
-              </div>
-              <p className="panel-sub">
-                Agents configured with verified-only mandates can settle invoices from this handle once attested by a verifier in PayeeRegistry.
-              </p>
-            </div>
-
-            <div className="merchant-issue">
-              <h3 className="drawer-title">Issue on-chain invoice</h3>
-              <div className="form-grid form-grid-2">
-                <Field label="Bill to (payer address)">
-                  <input
-                    value={inv.billTo}
-                    onChange={(e) => setInv({ ...inv, billTo: e.target.value })}
-                    placeholder="0x…"
-                    className="mono"
-                  />
-                </Field>
-                <Field label="Amount (tUSD8)">
-                  <input value={inv.amount} onChange={(e) => setInv({ ...inv, amount: e.target.value })} inputMode="decimal" className="tabular" />
-                </Field>
-                <Field label="Due in (days)">
-                  <input value={inv.days} onChange={(e) => setInv({ ...inv, days: e.target.value })} inputMode="numeric" className="tabular" />
-                </Field>
-                <Field label="Memo" hint="Stored in event logs; treated as untrusted by agents.">
-                  <input value={inv.memo} onChange={(e) => setInv({ ...inv, memo: e.target.value })} placeholder="Monthly hosting" />
-                </Field>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={isReadOnly || !isAddress(inv.billTo) || usd(inv.amount) <= 0n}
-                onClick={() =>
-                  send(`Issue ${inv.amount} tUSD8 invoice`, {
-                    address: invoiceBookAddr,
-                    abi: invoiceBookAbi,
-                    functionName: "createInvoice",
-                    args: [
-                      inv.billTo as Address,
-                      usd(inv.amount),
-                      BigInt(Math.floor(Date.now() / 1000) + Math.max(1, Number(inv.days || "14")) * 86400),
-                      inv.memo,
-                    ],
-                  })
-                }
-              >
-                Issue invoice
-              </button>
-            </div>
-          </div>
-        )}
-      </section>
-    </div>
+              Register handle
+            </Button>
+          ) : null}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
