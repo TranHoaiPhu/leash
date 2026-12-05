@@ -17,30 +17,22 @@ import { Badge } from "@/components/ui/badge.tsx";
 import { Button } from "@/components/ui/button.tsx";
 import { Card } from "@/components/ui/card.tsx";
 import { Input } from "@/components/ui/input.tsx";
-import type { FeedCategory, FeedItem } from "@/data.ts";
+import { formatFeedItem, type FeedCategory, type FeedItem } from "@/data.ts";
+import { formatInteger } from "@/i18n/format.ts";
+import { useI18n, type MessageKey } from "@/i18n/index.tsx";
 import { cn } from "@/lib/utils.ts";
 
 type AuditFilter = "all" | FeedCategory;
 
-const FILTERS: [AuditFilter, string][] = [
-  ["all", "All"],
-  ["payment", "Payments"],
-  ["approval", "Approvals"],
-  ["mandate", "Mandates"],
-  ["vault", "Vault"],
-  ["invoice", "Invoices"],
-  ["payee", "Payees"],
+const FILTERS: [AuditFilter, MessageKey][] = [
+  ["all", "audit.filter.all"],
+  ["payment", "audit.filter.payment"],
+  ["approval", "audit.filter.approval"],
+  ["mandate", "audit.filter.mandate"],
+  ["vault", "audit.filter.vault"],
+  ["invoice", "audit.filter.invoice"],
+  ["payee", "audit.filter.payee"],
 ];
-
-function inferCategory(item: FeedItem): FeedCategory {
-  if (item.category) return item.category;
-  if (item.title.startsWith("Paid ")) return "payment";
-  if (item.title.includes("Approval") || item.title.includes("request")) return "approval";
-  if (item.title.includes("Mandate")) return "mandate";
-  if (item.title.includes("Invoice")) return "invoice";
-  if (item.title.includes("Payee")) return "payee";
-  return "vault";
-}
 
 function kindToTone(kind: FeedItem["kind"]): "paid" | "pending" | "blocked" | "rejected" {
   if (kind === "ok") return "paid";
@@ -50,7 +42,7 @@ function kindToTone(kind: FeedItem["kind"]): "paid" | "pending" | "blocked" | "r
 }
 
 function EventIcon({ item }: { item: FeedItem }) {
-  const cat = inferCategory(item);
+  const cat = item.category;
   if (item.kind === "danger") return <ShieldOff className="h-4 w-4" aria-hidden="true" />;
   if (item.kind === "warn") return <Clock className="h-4 w-4" aria-hidden="true" />;
   if (cat === "payment") return <CheckCircle2 className="h-4 w-4" aria-hidden="true" />;
@@ -74,8 +66,14 @@ export function AuditView({
   isDemo: boolean;
   onRefresh: () => void;
 }) {
+  const { t, locale } = useI18n();
   const [filter, setFilter] = useState<AuditFilter>("all");
   const [query, setQuery] = useState("");
+
+  const formatted = useMemo(() => {
+    if (!items) return undefined;
+    return items.map((item) => ({ item, text: formatFeedItem(item, t, locale) }));
+  }, [items, t, locale]);
 
   const counts = useMemo(() => {
     const map: Record<AuditFilter, number> = {
@@ -87,31 +85,31 @@ export function AuditView({
       invoice: 0,
       payee: 0,
     };
-    for (const item of items ?? []) map[inferCategory(item)] += 1;
+    for (const item of items ?? []) map[item.category] += 1;
     return map;
   }, [items]);
 
   const filtered = useMemo(() => {
-    if (!items) return [];
+    if (!formatted) return [];
     const q = query.trim().toLowerCase();
-    return items.filter((item) => {
-      if (filter !== "all" && inferCategory(item) !== filter) return false;
+    return formatted.filter(({ item, text }) => {
+      if (filter !== "all" && item.category !== filter) return false;
       if (!q) return true;
       return (
-        item.title.toLowerCase().includes(q) ||
-        item.detail.toLowerCase().includes(q) ||
+        text.title.toLowerCase().includes(q) ||
+        text.detail.toLowerCase().includes(q) ||
         item.tx.toLowerCase().includes(q) ||
         String(item.block).includes(q)
       );
     });
-  }, [items, filter, query]);
+  }, [formatted, filter, query]);
 
   return (
     <div className="space-y-5">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Audit categories">
-          {FILTERS.map(([key, label]) => (
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("audit.filterAria")}>
+          {FILTERS.map(([key, labelKey]) => (
             <button
               key={key}
               type="button"
@@ -125,8 +123,8 @@ export function AuditView({
                   : "border-line bg-surface text-secondary hover:text-ink hover:bg-recessed",
               )}
             >
-              <span>{label}</span>
-              <span className="font-mono text-[11px] opacity-75 tabular">{counts[key]}</span>
+              <span>{t(labelKey)}</span>
+              <span className="font-mono text-[11px] opacity-75 tabular">{formatInteger(counts[key], locale)}</span>
             </button>
           ))}
         </div>
@@ -141,8 +139,8 @@ export function AuditView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search tx, block, handle…"
-              aria-label="Search audit log"
+              placeholder={t("audit.searchPlaceholder")}
+              aria-label={t("audit.searchAria")}
               className="h-9 pl-8 text-xs"
             />
           </div>
@@ -152,7 +150,7 @@ export function AuditView({
             size="icon"
             onClick={onRefresh}
             disabled={loading}
-            aria-label="Refresh audit timeline"
+            aria-label={t("audit.refreshAria")}
           >
             <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden="true" />
           </Button>
@@ -164,20 +162,20 @@ export function AuditView({
         {error ? (
           <EmptyState
             icon={<AlertTriangle className="h-5 w-5" />}
-            title="Could not load events"
+            title={t("audit.errorTitle")}
             subtitle={error}
             action={
               <Button variant="secondary" size="sm" onClick={onRefresh}>
-                Retry
+                {t("owner.retry")}
               </Button>
             }
           />
-        ) : !items ? (
+        ) : !formatted ? (
           <SkeletonRows count={6} />
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={<ScrollText className="h-5 w-5" />}
-            title="No matching events"
+            title={t("audit.emptyTitle")}
             action={
               filter !== "all" || query ? (
                 <Button
@@ -188,14 +186,14 @@ export function AuditView({
                     setQuery("");
                   }}
                 >
-                  Clear filters
+                  {t("agent.clearFilters")}
                 </Button>
               ) : undefined
             }
           />
         ) : (
           <ol className="relative space-y-4 before:absolute before:left-[17px] before:top-3 before:bottom-3 before:w-px before:bg-line">
-            {filtered.map((item) => {
+            {filtered.map(({ item, text }) => {
               const tone = kindToTone(item.kind);
               return (
                 <li key={item.key} className="relative pl-12">
@@ -216,8 +214,8 @@ export function AuditView({
                   <div className="rounded-xl border border-line bg-recessed/45 px-4 py-3 hover:border-line-strong transition-colors">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2 min-w-0">
-                        <span className="text-sm font-medium text-ink">{item.title}</span>
-                        <Badge tone={tone}>{item.badge ?? item.eventName ?? "Event"}</Badge>
+                        <span className="text-sm font-medium text-ink">{text.title}</span>
+                        <Badge tone={tone}>{text.badge || t("audit.badge.event")}</Badge>
                       </div>
 
                       <div className="flex items-center gap-2.5 shrink-0">
@@ -228,8 +226,8 @@ export function AuditView({
                       </div>
                     </div>
 
-                    {item.detail ? (
-                      <p className="mt-1 text-xs text-secondary truncate">{item.detail}</p>
+                    {text.detail ? (
+                      <p className="mt-1 text-xs text-secondary truncate">{text.detail}</p>
                     ) : null}
                   </div>
                 </li>

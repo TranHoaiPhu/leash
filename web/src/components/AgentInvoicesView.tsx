@@ -29,7 +29,6 @@ import { Input, Label } from "@/components/ui/input.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip.tsx";
 import { deployment as dep } from "@/config.ts";
 import {
-  fmtUsd,
   forgetPayee,
   handleId,
   isSuspicious,
@@ -38,6 +37,8 @@ import {
   type MerchantState,
   type OwnerState,
 } from "@/data.ts";
+import { formatInteger, formatTokenAmount } from "@/i18n/format.ts";
+import { useI18n, type MessageKey } from "@/i18n/index.tsx";
 import { cn } from "@/lib/utils.ts";
 
 type InvoiceState = "pending" | "paid" | "blocked" | "rejected";
@@ -56,24 +57,24 @@ function deriveInvoiceView(
   requestsByInvoice: Map<bigint, EscalationRequest>,
 ): {
   state: InvoiceState;
-  label: string;
-  reason?: string;
+  labelKey: MessageKey;
+  reasonKey?: MessageKey;
   request?: EscalationRequest;
 } {
   const req = requestsByInvoice.get(row.id);
-  const sus = isSuspicious(row.memo);
+  const sus = row.memoKey === "demo.memo.injection" || isSuspicious(row.memo);
 
-  if (row.status === 2) return { state: "paid", label: "Paid", request: req };
+  if (row.status === 2) return { state: "paid", labelKey: "agent.status.paid", request: req };
   if (row.status === 3 || req?.status === 3) {
-    return { state: "rejected", label: "Rejected", request: req };
+    return { state: "rejected", labelKey: "agent.status.rejected", request: req };
   }
   if (sus) {
-    return { state: "blocked", label: "Blocked", reason: "Prompt-injection memo detected", request: req };
+    return { state: "blocked", labelKey: "agent.status.blocked", reasonKey: "agent.reason.injection", request: req };
   }
   if (!row.payee.verified) {
-    return { state: "blocked", label: "Blocked", reason: "Unverified look-alike handle", request: req };
+    return { state: "blocked", labelKey: "agent.status.blocked", reasonKey: "agent.reason.lookalike", request: req };
   }
-  return { state: "pending", label: "Pending", request: req };
+  return { state: "pending", labelKey: "agent.status.pending", request: req };
 }
 
 export function AgentInvoicesView({
@@ -95,6 +96,7 @@ export function AgentInvoicesView({
   isReadOnly: boolean;
   send: SendFn;
 }) {
+  const { t, locale } = useI18n();
   const [filter, setFilter] = useState<FilterKey>("all");
   const [query, setQuery] = useState("");
   const [issueOpen, setIssueOpen] = useState(false);
@@ -112,8 +114,13 @@ export function AgentInvoicesView({
   }, [ownerState?.requests]);
 
   const enriched = useMemo(
-    () => invoices.map((row) => ({ row, meta: deriveInvoiceView(row, requestsByInvoice) })),
-    [invoices, requestsByInvoice],
+    () =>
+      invoices.map((row) => ({
+        row,
+        memoText: row.memoKey ? t(row.memoKey) : row.memo,
+        meta: deriveInvoiceView(row, requestsByInvoice),
+      })),
+    [invoices, requestsByInvoice, t],
   );
 
   const counts = useMemo(() => {
@@ -124,50 +131,52 @@ export function AgentInvoicesView({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return enriched.filter(({ row, meta }) => {
+    return enriched.filter(({ row, memoText, meta }) => {
       if (filter !== "all" && meta.state !== filter) return false;
       if (!q) return true;
       return (
         row.payee.handle.toLowerCase().includes(q) ||
-        row.memo.toLowerCase().includes(q) ||
+        memoText.toLowerCase().includes(q) ||
         String(row.id).includes(q)
       );
     });
   }, [enriched, filter, query]);
+
+  const filterTabs: [FilterKey, MessageKey][] = [
+    ["all", "agent.filter.all"],
+    ["pending", "agent.filter.pending"],
+    ["paid", "agent.filter.paid"],
+    ["blocked", "agent.filter.blocked"],
+    ["rejected", "agent.filter.rejected"],
+  ];
 
   return (
     <div className="space-y-5">
       {/* Compact active session strip */}
       {activeMandates.length > 0 ? (
         <div className="card-surface rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent-border">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent-border">
               <Bot className="h-4 w-4" aria-hidden="true" />
             </span>
-            <span className="text-sm font-semibold text-ink">{activeMandates[0].label}</span>
+            <span className="text-sm font-semibold text-ink truncate">
+              {activeMandates[0].labelKey ? t(activeMandates[0].labelKey) : activeMandates[0].label}
+            </span>
             <AddressChip address={activeMandates[0].agent} simulated={isDemo} />
             <Badge tone="paid" dot pulse>
-              0 tUSD8
+              {formatInteger(0, locale)} tUSD8
             </Badge>
           </div>
           <div className="flex items-center gap-3 font-mono text-xs text-secondary tabular">
-            <span>Remaining {fmtUsd(activeMandates[0].remaining)} tUSD8</span>
+            <span>{t("agent.remaining", { amount: formatTokenAmount(activeMandates[0].remaining, locale) })}</span>
           </div>
         </div>
       ) : null}
 
       {/* Toolbar: Filters + Search + Merchant Dialog CTAs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Invoice status filter">
-          {(
-            [
-              ["all", "All"],
-              ["pending", "Pending"],
-              ["paid", "Paid"],
-              ["blocked", "Blocked"],
-              ["rejected", "Rejected"],
-            ] as [FilterKey, string][]
-          ).map(([key, label]) => (
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("agent.filterAria")}>
+          {filterTabs.map(([key, labelKey]) => (
             <button
               key={key}
               type="button"
@@ -181,8 +190,8 @@ export function AgentInvoicesView({
                   : "border-line bg-surface text-secondary hover:text-ink hover:bg-recessed",
               )}
             >
-              <span>{label}</span>
-              <span className="font-mono text-[11px] opacity-75 tabular">{counts[key]}</span>
+              <span>{t(labelKey)}</span>
+              <span className="font-mono text-[11px] opacity-75 tabular">{formatInteger(counts[key], locale)}</span>
             </button>
           ))}
         </div>
@@ -197,8 +206,8 @@ export function AgentInvoicesView({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search invoices…"
-              aria-label="Search invoices"
+              placeholder={t("agent.searchPlaceholder")}
+              aria-label={t("agent.searchAria")}
               className="h-9 pl-8 text-xs"
             />
           </div>
@@ -206,11 +215,11 @@ export function AgentInvoicesView({
           <div className="flex items-center gap-2">
             <Button variant="secondary" size="sm" className="flex-1 sm:flex-none" onClick={() => setRegistryOpen(true)}>
               <Store className="h-3.5 w-3.5" aria-hidden="true" />
-              Payee
+              {t("agent.payeeBtn")}
             </Button>
             <Button size="sm" className="flex-1 sm:flex-none" disabled={isReadOnly} onClick={() => setIssueOpen(true)}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              Issue invoice
+              {t("agent.issueBtn")}
             </Button>
           </div>
         </div>
@@ -223,8 +232,8 @@ export function AgentInvoicesView({
         ) : filtered.length === 0 ? (
           <EmptyState
             icon={<Receipt className="h-5 w-5" />}
-            title="No invoices found"
-            subtitle={filter !== "all" || query ? "Try clearing your active filter." : "Issue an on-chain invoice to get started."}
+            title={t("agent.emptyTitle")}
+            subtitle={filter !== "all" || query ? t("agent.emptyFiltered") : t("agent.emptyDefault")}
             action={
               filter !== "all" || query ? (
                 <Button
@@ -235,12 +244,12 @@ export function AgentInvoicesView({
                     setQuery("");
                   }}
                 >
-                  Clear filters
+                  {t("agent.clearFilters")}
                 </Button>
               ) : (
                 <Button size="sm" disabled={isReadOnly} onClick={() => setIssueOpen(true)}>
                   <Plus className="h-4 w-4" aria-hidden="true" />
-                  Issue invoice
+                  {t("agent.issueBtn")}
                 </Button>
               )
             }
@@ -251,36 +260,37 @@ export function AgentInvoicesView({
             <div
               tabIndex={0}
               role="region"
-              aria-label="Agent invoices table"
+              aria-label={t("agent.tableAria")}
               className="hidden md:block overflow-x-auto"
             >
               <table className="w-full border-collapse text-left text-sm">
-                <caption className="sr-only">Agent invoices and settlement status</caption>
+                <caption className="sr-only">{t("agent.tableCaption")}</caption>
                 <thead className="sticky top-0 z-10 bg-recessed border-b border-line text-xs font-medium text-muted">
                   <tr>
                     <th scope="col" className="py-3 pl-5 pr-3 w-16">
-                      ID
+                      {t("agent.col.id")}
                     </th>
                     <th scope="col" className="py-3 px-3">
-                      Payee
+                      {t("agent.col.payee")}
                     </th>
                     <th scope="col" className="py-3 px-3">
-                      Memo
+                      {t("agent.col.memo")}
                     </th>
                     <th scope="col" className="py-3 px-3 text-right">
-                      Amount
+                      {t("agent.col.amount")}
                     </th>
                     <th scope="col" className="py-3 px-3">
-                      Status
+                      {t("agent.col.status")}
                     </th>
                     <th scope="col" className="py-3 pl-3 pr-5 text-right">
-                      Actions
+                      {t("agent.col.actions")}
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {filtered.map(({ row, meta }) => {
+                  {filtered.map(({ row, memoText, meta }) => {
                     const pendingReq = meta.request?.status === 1 ? meta.request : undefined;
+                    const sus = row.memoKey === "demo.memo.injection" || isSuspicious(row.memo);
                     return (
                       <tr
                         key={String(row.id)}
@@ -299,44 +309,44 @@ export function AgentInvoicesView({
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <div className="flex items-center gap-1.5 min-w-0 cursor-default">
-                                {isSuspicious(row.memo) ? (
+                                {sus ? (
                                   <AlertTriangle
                                     className="h-3.5 w-3.5 shrink-0 text-[var(--tone-danger-fg)]"
-                                    aria-label="Prompt injection detected"
+                                    aria-label={t("agent.injectionIconAria")}
                                   />
                                 ) : null}
                                 <span
                                   className={cn(
                                     "truncate text-xs",
-                                    isSuspicious(row.memo) ? "text-[var(--tone-danger-fg)] font-medium" : "text-secondary",
+                                    sus ? "text-[var(--tone-danger-fg)] font-medium" : "text-secondary",
                                   )}
                                 >
-                                  {row.memo || "—"}
+                                  {memoText || "—"}
                                 </span>
                               </div>
                             </TooltipTrigger>
-                            {row.memo ? <TooltipContent>{row.memo}</TooltipContent> : null}
+                            {memoText ? <TooltipContent>{memoText}</TooltipContent> : null}
                           </Tooltip>
                         </td>
                         <td className="py-3.5 px-3 text-right font-mono text-sm font-semibold text-ink tabular whitespace-nowrap">
-                          {fmtUsd(row.amount)}
+                          {formatTokenAmount(row.amount, locale)}
                           <span className="ml-1 text-[11px] font-normal text-muted">tUSD8</span>
                         </td>
                         <td className="py-3.5 px-3">
-                          {meta.reason ? (
+                          {meta.reasonKey ? (
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <span className="inline-flex cursor-default">
                                   <Badge tone={meta.state} dot>
-                                    {meta.label}
+                                    {t(meta.labelKey)}
                                   </Badge>
                                 </span>
                               </TooltipTrigger>
-                              <TooltipContent>{meta.reason}</TooltipContent>
+                              <TooltipContent>{t(meta.reasonKey)}</TooltipContent>
                             </Tooltip>
                           ) : (
                             <Badge tone={meta.state} dot>
-                              {meta.label}
+                              {t(meta.labelKey)}
                             </Badge>
                           )}
                         </td>
@@ -347,23 +357,29 @@ export function AgentInvoicesView({
                                 size="xs"
                                 disabled={isReadOnly}
                                 onClick={() =>
-                                  send(`Approve ${fmtUsd(pendingReq.amount)} tUSD8 → ${row.payee.handle}`, {
-                                    address: vaultAddr,
-                                    abi: mandateVaultAbi,
-                                    functionName: "approveRequest",
-                                    args: [pendingReq.id],
-                                  })
+                                  send(
+                                    t("owner.approvals.approveAction", {
+                                      amount: formatTokenAmount(pendingReq.amount, locale),
+                                      payee: row.payee.handle,
+                                    }),
+                                    {
+                                      address: vaultAddr,
+                                      abi: mandateVaultAbi,
+                                      functionName: "approveRequest",
+                                      args: [pendingReq.id],
+                                    },
+                                  )
                                 }
                               >
                                 <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                                Approve
+                                {t("owner.approvals.approve")}
                               </Button>
                               <Button
                                 variant="secondary"
                                 size="xs"
                                 disabled={isReadOnly}
                                 onClick={() =>
-                                  send(`Reject request #${pendingReq.id}`, {
+                                  send(t("owner.approvals.rejectAction", { id: pendingReq.id.toString() }), {
                                     address: vaultAddr,
                                     abi: mandateVaultAbi,
                                     functionName: "rejectRequest",
@@ -372,7 +388,7 @@ export function AgentInvoicesView({
                                 }
                               >
                                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                Reject
+                                {t("owner.approvals.reject")}
                               </Button>
                             </div>
                           ) : isDemo && meta.state === "pending" ? (
@@ -380,16 +396,22 @@ export function AgentInvoicesView({
                               size="xs"
                               disabled={isReadOnly}
                               onClick={() =>
-                                send(`Pay invoice #${row.id} (${fmtUsd(row.amount)} tUSD8)`, {
-                                  address: vaultAddr,
-                                  abi: mandateVaultAbi,
-                                  functionName: "agentPayInvoice",
-                                  args: [row.id],
-                                })
+                                send(
+                                  t("agent.payAction", {
+                                    id: row.id.toString(),
+                                    amount: formatTokenAmount(row.amount, locale),
+                                  }),
+                                  {
+                                    address: vaultAddr,
+                                    abi: mandateVaultAbi,
+                                    functionName: "agentPayInvoice",
+                                    args: [row.id],
+                                  },
+                                )
                               }
                             >
                               <Zap className="h-3 w-3" aria-hidden="true" />
-                              Pay
+                              {t("agent.pay")}
                             </Button>
                           ) : (
                             <span className="font-mono text-xs text-muted">—</span>
@@ -404,8 +426,9 @@ export function AgentInvoicesView({
 
             {/* Mobile stacked cards (< 768px) */}
             <div className="md:hidden divide-y divide-line">
-              {filtered.map(({ row, meta }) => {
+              {filtered.map(({ row, memoText, meta }) => {
                 const pendingReq = meta.request?.status === 1 ? meta.request : undefined;
+                const sus = row.memoKey === "demo.memo.injection" || isSuspicious(row.memo);
                 return (
                   <article
                     key={String(row.id)}
@@ -420,25 +443,28 @@ export function AgentInvoicesView({
                         <PayeeAvatarChip handle={row.payee.handle} verified={row.payee.verified} />
                       </div>
                       <Badge tone={meta.state} dot>
-                        {meta.label}
+                        {t(meta.labelKey)}
                       </Badge>
                     </div>
 
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-xs text-muted">{meta.reason ?? "Invoice amount"}</span>
+                      <span className="text-xs text-muted">
+                        {meta.reasonKey ? t(meta.reasonKey) : t("agent.invoiceAmount")}
+                      </span>
                       <span className="font-mono text-lg font-semibold text-ink tabular">
-                        {fmtUsd(row.amount)} <span className="text-xs font-normal text-muted">tUSD8</span>
+                        {formatTokenAmount(row.amount, locale)}{" "}
+                        <span className="text-xs font-normal text-muted">tUSD8</span>
                       </span>
                     </div>
 
-                    {row.memo ? (
+                    {memoText ? (
                       <p
                         className={cn(
                           "text-xs truncate",
-                          isSuspicious(row.memo) ? "text-[var(--tone-danger-fg)] font-medium" : "text-secondary",
+                          sus ? "text-[var(--tone-danger-fg)] font-medium" : "text-secondary",
                         )}
                       >
-                        {row.memo}
+                        {memoText}
                       </p>
                     ) : null}
 
@@ -448,23 +474,29 @@ export function AgentInvoicesView({
                           size="sm"
                           disabled={isReadOnly}
                           onClick={() =>
-                            send(`Approve ${fmtUsd(pendingReq.amount)} tUSD8 → ${row.payee.handle}`, {
-                              address: vaultAddr,
-                              abi: mandateVaultAbi,
-                              functionName: "approveRequest",
-                              args: [pendingReq.id],
-                            })
+                            send(
+                              t("owner.approvals.approveAction", {
+                                amount: formatTokenAmount(pendingReq.amount, locale),
+                                payee: row.payee.handle,
+                              }),
+                              {
+                                address: vaultAddr,
+                                abi: mandateVaultAbi,
+                                functionName: "approveRequest",
+                                args: [pendingReq.id],
+                              },
+                            )
                           }
                         >
                           <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          Approve
+                          {t("owner.approvals.approve")}
                         </Button>
                         <Button
                           variant="secondary"
                           size="sm"
                           disabled={isReadOnly}
                           onClick={() =>
-                            send(`Reject request #${pendingReq.id}`, {
+                            send(t("owner.approvals.rejectAction", { id: pendingReq.id.toString() }), {
                               address: vaultAddr,
                               abi: mandateVaultAbi,
                               functionName: "rejectRequest",
@@ -473,7 +505,7 @@ export function AgentInvoicesView({
                           }
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
-                          Reject
+                          {t("owner.approvals.reject")}
                         </Button>
                       </div>
                     ) : isDemo && meta.state === "pending" ? (
@@ -482,16 +514,22 @@ export function AgentInvoicesView({
                         className="w-full"
                         disabled={isReadOnly}
                         onClick={() =>
-                          send(`Pay invoice #${row.id} (${fmtUsd(row.amount)} tUSD8)`, {
-                            address: vaultAddr,
-                            abi: mandateVaultAbi,
-                            functionName: "agentPayInvoice",
-                            args: [row.id],
-                          })
+                          send(
+                            t("agent.payAction", {
+                              id: row.id.toString(),
+                              amount: formatTokenAmount(row.amount, locale),
+                            }),
+                            {
+                              address: vaultAddr,
+                              abi: mandateVaultAbi,
+                              functionName: "agentPayInvoice",
+                              args: [row.id],
+                            },
+                          )
                         }
                       >
                         <Zap className="h-3.5 w-3.5" aria-hidden="true" />
-                        Pay
+                        {t("agent.pay")}
                       </Button>
                     ) : null}
                   </article>
@@ -536,20 +574,26 @@ function IssueInvoiceDialog({
   isReadOnly: boolean;
   send: SendFn;
 }) {
-  const [inv, setInv] = useState({ billTo: me as string, amount: "1.25", days: "14", memo: "Compute usage" });
+  const { t } = useI18n();
+  const [inv, setInv] = useState({
+    billTo: me as string,
+    amount: "1.25",
+    days: "14",
+    memo: t("agent.issueDialog.defaultMemo"),
+  });
   const invoiceBookAddr = dep?.invoiceBook ?? ("0x0000000000000000000000000000000000000000" as Address);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Issue invoice</DialogTitle>
-          <DialogDescription>Create an on-chain tUSD8 invoice in InvoiceBook.</DialogDescription>
+          <DialogTitle>{t("agent.issueDialog.title")}</DialogTitle>
+          <DialogDescription>{t("agent.issueDialog.desc")}</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3.5">
           <div className="space-y-1.5">
-            <Label htmlFor="inv-billto">Bill to (0x)</Label>
+            <Label htmlFor="inv-billto">{t("agent.issueDialog.billTo")}</Label>
             <Input
               id="inv-billto"
               value={inv.billTo}
@@ -559,7 +603,7 @@ function IssueInvoiceDialog({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="inv-amt">Amount (tUSD8)</Label>
+              <Label htmlFor="inv-amt">{t("owner.fundsDialog.amountLabel")}</Label>
               <Input
                 id="inv-amt"
                 inputMode="decimal"
@@ -569,7 +613,7 @@ function IssueInvoiceDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="inv-days">Due (days)</Label>
+              <Label htmlFor="inv-days">{t("agent.issueDialog.dueDays")}</Label>
               <Input
                 id="inv-days"
                 inputMode="numeric"
@@ -580,24 +624,24 @@ function IssueInvoiceDialog({
             </div>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="inv-memo">Memo</Label>
+            <Label htmlFor="inv-memo">{t("agent.col.memo")}</Label>
             <Input
               id="inv-memo"
               value={inv.memo}
               onChange={(e) => setInv({ ...inv, memo: e.target.value })}
-              placeholder="Monthly hosting"
+              placeholder={t("agent.issueDialog.memoPlaceholder")}
             />
           </div>
         </div>
 
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
-            Cancel
+            {t("common.cancel")}
           </Button>
           <Button
             disabled={isReadOnly || !isAddress(inv.billTo) || usd(inv.amount) <= 0n}
             onClick={async () => {
-              const ok = await send(`Issue ${inv.amount} tUSD8 invoice`, {
+              const ok = await send(t("agent.issueDialog.action", { amount: inv.amount }), {
                 address: invoiceBookAddr,
                 abi: invoiceBookAbi,
                 functionName: "createInvoice",
@@ -611,7 +655,7 @@ function IssueInvoiceDialog({
               if (ok) onOpenChange(false);
             }}
           >
-            Issue invoice
+            {t("agent.issueBtn")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -634,6 +678,7 @@ function PayeeRegistryDialog({
   isReadOnly: boolean;
   send: SendFn;
 }) {
+  const { t } = useI18n();
   const [reg, setReg] = useState({ handle: "", name: "", uri: "" });
   const registryAddr = dep?.registry ?? ("0x0000000000000000000000000000000000000000" as Address);
 
@@ -641,8 +686,8 @@ function PayeeRegistryDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Payee registry</DialogTitle>
-          <DialogDescription>Bind an ASCII merchant handle to your receiving wallet.</DialogDescription>
+          <DialogTitle>{t("agent.payeeDialog.title")}</DialogTitle>
+          <DialogDescription>{t("agent.payeeDialog.desc")}</DialogDescription>
         </DialogHeader>
 
         {merchant?.payee ? (
@@ -650,7 +695,7 @@ function PayeeRegistryDialog({
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-semibold text-ink">{merchant.payee.displayName}</span>
               <Badge tone={merchant.payee.verified ? "paid" : "pending"} dot>
-                {merchant.payee.verified ? "Verified" : "Pending"}
+                {merchant.payee.verified ? t("agent.payeeDialog.verified") : t("agent.filter.pending")}
               </Badge>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -661,7 +706,7 @@ function PayeeRegistryDialog({
         ) : (
           <div className="space-y-3.5">
             <div className="space-y-1.5">
-              <Label htmlFor="reg-handle">Handle</Label>
+              <Label htmlFor="reg-handle">{t("agent.payeeDialog.handle")}</Label>
               <Input
                 id="reg-handle"
                 value={reg.handle}
@@ -671,7 +716,7 @@ function PayeeRegistryDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="reg-name">Display name</Label>
+              <Label htmlFor="reg-name">{t("agent.payeeDialog.displayName")}</Label>
               <Input
                 id="reg-name"
                 value={reg.name}
@@ -680,7 +725,7 @@ function PayeeRegistryDialog({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="reg-uri">Metadata URL</Label>
+              <Label htmlFor="reg-uri">{t("agent.payeeDialog.metadataUrl")}</Label>
               <Input
                 id="reg-uri"
                 value={reg.uri}
@@ -693,14 +738,14 @@ function PayeeRegistryDialog({
 
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
-            Close
+            {t("common.close")}
           </Button>
           {!merchant?.payee ? (
             <Button
               disabled={isReadOnly || reg.handle.trim().length < 3 || !reg.name.trim()}
               onClick={async () => {
                 forgetPayee(handleId(reg.handle));
-                const ok = await send(`Register "${reg.handle}"`, {
+                const ok = await send(t("agent.payeeDialog.registerAction", { handle: reg.handle }), {
                   address: registryAddr,
                   abi: payeeRegistryAbi,
                   functionName: "register",
@@ -709,7 +754,7 @@ function PayeeRegistryDialog({
                 if (ok) onOpenChange(false);
               }}
             >
-              Register handle
+              {t("agent.payeeDialog.registerBtn")}
             </Button>
           ) : null}
         </DialogFooter>

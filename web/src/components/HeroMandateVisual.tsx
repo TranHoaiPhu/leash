@@ -2,27 +2,30 @@ import { Check, Clock, Pause, Play, ShieldCheck, X } from "lucide-react";
 import { AnimatePresence, domAnimation, LazyMotion, m, useReducedMotion } from "motion/react";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge.tsx";
+import { formatUsd } from "@/i18n/format.ts";
+import { useI18n, type MessageKey } from "@/i18n/index.tsx";
 import { cn } from "@/lib/utils.ts";
 
 interface SimEvent {
   id: string;
   payee: string;
-  amount: string;
+  amountNum: number;
   spent: number;
   outcome: "paid" | "blocked" | "pending";
-  label: string;
+  labelKey: MessageKey;
 }
 
 const BUDGET_MAX = 6.0;
 
 const EVENTS: SimEvent[] = [
-  { id: "e1", payee: "acme-cloud", amount: "$1.50", spent: 1.5, outcome: "paid", label: "Paid" },
-  { id: "e2", payee: "acme-cl0ud", amount: "$1.00", spent: 1.5, outcome: "blocked", label: "Blocked" },
-  { id: "e3", payee: "gpu-minutes", amount: "$0.25", spent: 1.75, outcome: "paid", label: "Paid" },
-  { id: "e4", payee: "acme-cloud", amount: "$3.00", spent: 4.75, outcome: "pending", label: "Pending" },
+  { id: "e1", payee: "acme-cloud", amountNum: 1.5, spent: 1.5, outcome: "paid", labelKey: "agent.status.paid" },
+  { id: "e2", payee: "acme-cl0ud", amountNum: 1.0, spent: 1.5, outcome: "blocked", labelKey: "agent.status.blocked" },
+  { id: "e3", payee: "gpu-minutes", amountNum: 0.25, spent: 1.75, outcome: "paid", labelKey: "agent.status.paid" },
+  { id: "e4", payee: "acme-cloud", amountNum: 3.0, spent: 4.75, outcome: "pending", labelKey: "agent.status.pending" },
 ];
 
 export function HeroMandateVisual() {
+  const { t, locale } = useI18n();
   const prefersReduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
   const [index, setIndex] = useState(0);
@@ -43,7 +46,6 @@ export function HeroMandateVisual() {
   return (
     <LazyMotion features={domAnimation}>
       <div className="relative mx-auto w-full max-w-[540px]">
-        {/* Single restrained radial accent glow behind hero widget */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -inset-y-8 inset-x-0 sm:-inset-8 -z-10 rounded-full hero-radial-glow"
@@ -52,15 +54,17 @@ export function HeroMandateVisual() {
         <div className="card-surface rounded-2xl p-5 sm:p-6">
           {/* Card header */}
           <div className="flex items-center justify-between gap-3 pb-4 border-b border-line">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent-border">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent-soft text-accent border border-accent-border">
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-ink tracking-[-0.01em]">Mandate #1</span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-ink tracking-[-0.01em]">
+                    {t("hero.mandateTitle", { id: 1 })}
+                  </span>
                   <Badge tone="paid" dot pulse={isRunning}>
-                    Active
+                    {t("hero.active")}
                   </Badge>
                 </div>
                 <span className="font-mono text-[11px] text-muted tabular">0x9D38…0542</span>
@@ -70,8 +74,8 @@ export function HeroMandateVisual() {
             <button
               type="button"
               onClick={() => setPaused((p) => !p)}
-              aria-label={paused ? "Resume simulation" : "Pause simulation"}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-line text-secondary hover:text-ink hover:bg-recessed transition-colors cursor-pointer"
+              aria-label={paused ? t("hero.resumeAria") : t("hero.pauseAria")}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line text-secondary hover:text-ink hover:bg-recessed transition-colors cursor-pointer"
             >
               {paused || prefersReduced ? (
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -83,18 +87,23 @@ export function HeroMandateVisual() {
 
           {/* Budget progress bar */}
           <div className="mt-5">
-            <div className="flex items-baseline justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
               <span className="font-mono text-2xl font-semibold tracking-[-0.03em] text-ink tabular">
-                ${current.spent.toFixed(2)}
-                <span className="text-sm font-normal text-muted"> / ${BUDGET_MAX.toFixed(2)}</span>
+                {formatUsd(current.spent, locale, 2)}
+                <span className="text-sm font-normal text-muted">
+                  {" "}
+                  / {formatUsd(BUDGET_MAX, locale, 2)}
+                </span>
               </span>
-              <span className="font-mono text-xs text-secondary tabular">Cap $4</span>
+              <span className="font-mono text-xs text-secondary tabular">
+                {t("hero.cap", { amount: formatUsd(4, locale, 0) })}
+              </span>
             </div>
 
             <div
               className="h-2 w-full overflow-hidden rounded-full bg-recessed border border-line"
               role="progressbar"
-              aria-label="Mandate budget used"
+              aria-label={t("hero.budgetAria")}
               aria-valuenow={pct}
               aria-valuemin={0}
               aria-valuemax={100}
@@ -146,9 +155,9 @@ export function HeroMandateVisual() {
                     <span
                       className={cn(
                         "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-                        current.outcome === "paid" && "bg-accent/20 text-[var(--tone-ok-fg)]",
-                        current.outcome === "blocked" && "bg-red-500/20 text-[var(--tone-danger-fg)]",
-                        current.outcome === "pending" && "bg-amber-500/20 text-[var(--tone-warn-fg)]",
+                        current.outcome === "paid" && "bg-[var(--tone-ok-bg)] text-[var(--tone-ok-fg)] border border-[var(--tone-ok-border)]",
+                        current.outcome === "blocked" && "bg-[var(--tone-danger-bg)] text-[var(--tone-danger-fg)] border border-[var(--tone-danger-border)]",
+                        current.outcome === "pending" && "bg-[var(--tone-warn-bg)] text-[var(--tone-warn-fg)] border border-[var(--tone-warn-border)]",
                       )}
                     >
                       {current.outcome === "paid" ? (
@@ -164,23 +173,23 @@ export function HeroMandateVisual() {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <span className="font-mono text-xs sm:text-sm font-semibold text-ink tabular">
-                      {current.amount}
+                      {formatUsd(current.amountNum, locale, 2)}
                     </span>
-                    <Badge tone={current.outcome}>{current.label}</Badge>
+                    <Badge tone={current.outcome}>{t(current.labelKey)}</Badge>
                   </div>
                 </m.div>
               </AnimatePresence>
             </div>
 
             {/* Interactive step indicators (≥ 24x24px accessible tap targets) */}
-            <div className="mt-2 flex items-center justify-center gap-1" role="group" aria-label="Simulation steps">
+            <div className="mt-2 flex items-center justify-center gap-1" role="group" aria-label={t("hero.stepsAria")}>
               {EVENTS.map((ev, i) => (
                 <button
                   key={ev.id}
                   type="button"
-                  aria-label={`Show ${ev.payee} ${ev.label}`}
+                  aria-label={t("hero.showStepAria", { payee: ev.payee, status: t(ev.labelKey) })}
                   aria-current={i === index ? "step" : undefined}
                   onClick={() => setIndex(i)}
                   className="inline-flex h-6 min-w-6 items-center justify-center px-1 rounded-full cursor-pointer group"
