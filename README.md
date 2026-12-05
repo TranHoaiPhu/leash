@@ -2,7 +2,7 @@
 
 **Track:** Native AI Assistants × Invoice Payments × Confirmation of Payee · **Chain:** QDay Aevum Testnet (`44005`) · **Token:** `tUSD8` (6 decimals) · **License:** MIT
 
-**Links:** [Live interactive preview](https://tranhoaiphu.github.io/leash/) · [Demo video](docs/demo/leash-demo.mp4) · [Security model](docs/SECURITY.md) · [Demo Day script](docs/DEMO_SCRIPT.md)
+**Links:** [Live interactive preview](https://tranhoaiphu.github.io/leash/) · [Demo video](docs/demo/leash-demo.mp4) · [Security model](docs/SECURITY.md) · [Alternatives comparison](docs/comparison.md) · [Demo Day script](docs/DEMO_SCRIPT.md)
 
 ## Overview
 
@@ -56,7 +56,7 @@ Giving an autonomous AI agent a funded hot wallet puts a treasury one prompt inj
 | Criterion (Weight) | How Leash addresses it | Verifiable evidence |
 |---|---|---|
 | **Demo (10)** | Captioned 1080p walkthrough video, live interactive preview on GitHub Pages, and a 1-command deterministic local E2E runner covering invoices, HTTP 402, rogue-agent reverts, approval, and revocation. | [docs/demo/leash-demo.mp4](docs/demo/leash-demo.mp4), [live preview](https://tranhoaiphu.github.io/leash/), [`scripts/demo-local.sh`](scripts/demo-local.sh), [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) |
-| **Docs (10)** | Architecture and state-transition Mermaid diagrams, threat-to-test security matrix, contract & TypeScript API reference, environment variable guide, local quickstart, and Aevum deploy instructions. | `README.md`, [`docs/SECURITY.md`](docs/SECURITY.md), [`NOTICE.md`](NOTICE.md), [`.env.example`](.env.example) |
+| **Docs (10)** | Architecture and state-transition Mermaid diagrams, threat-to-test security matrix, sourced comparison vs. agent-wallet alternatives, contract & TypeScript API reference, environment variable guide, local quickstart, and Aevum deploy instructions. | `README.md`, [`docs/SECURITY.md`](docs/SECURITY.md), [`docs/comparison.md`](docs/comparison.md), [`NOTICE.md`](NOTICE.md), [`.env.example`](.env.example) |
 | **UX (15)** | Visual-first dark/light UI (Geist, one emerald accent, Tailwind v4 + Radix/shadcn primitives, `motion`): product-widget hero, animated Owner → MandateVault → Agent → Payee flow, guardrail bento grid, landing copy ≤150 words, one-click **Try demo**, status-badged invoice table, audit timeline, toasts, Lighthouse 100/100/100/100, 375–1440px responsive. | [`web/src/`](web/src/), [`web/DESIGN.md`](web/DESIGN.md), [`docs/screenshots/`](docs/screenshots/) |
 | **Innovation (20)** | Separates vault custody from a zero-`tUSD8` agent session key via on-chain spending mandates (`MandateVault`), pairs it with ASCII-enforced Confirmation of Payee (`PayeeRegistry` + `InvoiceBook`), reserves escrow on threshold escalation (`reservedOf`), and routes HTTP 402 per-call API payments through the same mandate caps. | [`contracts/src/MandateVault.sol`](contracts/src/MandateVault.sol), [`contracts/src/PayeeRegistry.sol`](contracts/src/PayeeRegistry.sol), [`agent/src/demo-x402.ts`](agent/src/demo-x402.ts) |
 | **Technical (15)** | Three Shanghai-EVM Solidity 0.8.24 contracts (compatible with Aevum's EVM rules), 31 Foundry unit and fuzz tests (including a 512-run spend-bound invariant), 5 agent policy unit tests, typed `viem` integration across `agent/` and `web/`, and GitHub Actions CI running contracts, agent, web build, and full local E2E. | [`contracts/test/`](contracts/test/), [`agent/src/policy.test.ts`](agent/src/policy.test.ts), [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
@@ -123,7 +123,7 @@ docs/         SECURITY.md, DEMO_SCRIPT.md, demo video & poster, UI screenshots
 
 ## Security model
 
-Full threat matrix, actor permissions, and residual risks are documented in [**docs/SECURITY.md**](docs/SECURITY.md).
+Full threat matrix, actor permissions, and residual risks are documented in [**docs/SECURITY.md**](docs/SECURITY.md). For an architectural comparison against Coinbase CDP, Privy, Turnkey, Safe Allowance Module, Crossmint, Payman AI, and Skyfire, see [**docs/comparison.md**](docs/comparison.md).
 
 | Guardrail | Enforced where | Threat prevented |
 |---|---|---|
