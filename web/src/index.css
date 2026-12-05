@@ -1,0 +1,256 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+:root {
+  color-scheme: dark light;
+
+  /* Dark theme tokens (default — dark-first) */
+  --bg-canvas: #0a0a0c;
+  --bg-surface: #111215;
+  --bg-elevated: #16181d;
+  --bg-recessed: #181a20;
+
+  --fg-primary: #f4f4f6;
+  --fg-secondary: #a1a1aa;
+  --fg-muted: #8b8d98;
+
+  --line-subtle: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.14);
+
+  /* Single brand accent: Vault Emerald (HSL 159 71% 45%) */
+  --accent: #22c58b;
+  --accent-hover: #2bd398;
+  --accent-ink: #041b12;
+  --accent-soft: rgba(34, 197, 139, 0.12);
+  --accent-border: rgba(34, 197, 139, 0.28);
+
+  /* Semantic guardrail states (WCAG AA pairs) */
+  --tone-ok-fg: #34d399;
+  --tone-ok-bg: rgba(16, 185, 129, 0.12);
+  --tone-ok-border: rgba(52, 211, 153, 0.28);
+
+  --tone-warn-fg: #fbbf24;
+  --tone-warn-bg: rgba(245, 158, 11, 0.13);
+  --tone-warn-border: rgba(251, 191, 36, 0.3);
+
+  --tone-danger-fg: #f87171;
+  --tone-danger-bg: rgba(239, 68, 68, 0.13);
+  --tone-danger-border: rgba(248, 113, 113, 0.3);
+
+  --tone-neutral-fg: #a1a1aa;
+  --tone-neutral-bg: rgba(161, 161, 170, 0.12);
+  --tone-neutral-border: rgba(161, 161, 170, 0.22);
+
+  --grid-dot: rgba(255, 255, 255, 0.065);
+  --hero-glow: rgba(34, 197, 139, 0.13);
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 16px 40px -24px rgba(0, 0, 0, 0.85);
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]),
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-canvas: #fafafa;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-recessed: #f4f4f5;
+
+  --fg-primary: #09090b;
+  --fg-secondary: #52525b;
+  --fg-muted: #5f5f6a;
+
+  --line-subtle: rgba(9, 9, 11, 0.09);
+  --line-strong: rgba(9, 9, 11, 0.16);
+
+  /* Single brand accent calibrated for light surfaces (5.2:1 contrast with white) */
+  --accent: #0d7d56;
+  --accent-hover: #0a6847;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(13, 125, 86, 0.09);
+  --accent-border: rgba(13, 125, 86, 0.25);
+
+  --tone-ok-fg: #0b6b49;
+  --tone-ok-bg: rgba(13, 125, 86, 0.1);
+  --tone-ok-border: rgba(13, 125, 86, 0.26);
+
+  --tone-warn-fg: #924c00;
+  --tone-warn-bg: rgba(217, 119, 6, 0.11);
+  --tone-warn-border: rgba(217, 119, 6, 0.28);
+
+  --tone-danger-fg: #b91c1c;
+  --tone-danger-bg: rgba(220, 38, 38, 0.1);
+  --tone-danger-border: rgba(220, 38, 38, 0.25);
+
+  --tone-neutral-fg: #52525b;
+  --tone-neutral-bg: rgba(82, 82, 91, 0.09);
+  --tone-neutral-border: rgba(82, 82, 91, 0.2);
+
+  --grid-dot: rgba(9, 9, 11, 0.065);
+  --hero-glow: rgba(13, 125, 86, 0.11);
+  --shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04), 0 16px 36px -24px rgba(9, 9, 11, 0.16);
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-elevated: var(--bg-elevated);
+  --color-recessed: var(--bg-recessed);
+  --color-ink: var(--fg-primary);
+  --color-secondary: var(--fg-secondary);
+  --color-muted: var(--fg-muted);
+  --color-line: var(--line-subtle);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    accent-color: var(--accent);
+    scroll-behavior: smooth;
+    overflow-x: clip;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-canvas);
+    color: var(--fg-primary);
+    overflow-x: clip;
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  /* Native dialog scroll containment per Modern Web Guidance */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle fixed dot canvas background */
+.bg-architectural-grid {
+  background-image: radial-gradient(circle, var(--grid-dot) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* Single restrained radial accent glow behind hero product widget */
+.hero-radial-glow {
+  background: radial-gradient(ellipse 68% 58% at 50% 45%, var(--hero-glow) 0%, transparent 72%);
+}
+
+.card-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--line-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+/* Visually hidden skip-link utility (reveals on focus) */
+.skip-link {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 100;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.625rem;
+  background-color: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+}
+
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+/* Progressive scroll-driven reveal gated by prefers-reduced-motion & @supports */
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    @keyframes leash-scroll-reveal {
+      from {
+        transform: translateY(16px);
+      }
+      to {
+        transform: translateY(0);
+      }
+    }
+
+    .scroll-reveal {
+      animation: leash-scroll-reveal auto ease-out both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 28%;
+    }
+  }
+
+  @keyframes leash-pulse-dot {
+    0%, 100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.82);
+    }
+  }
+
+  .animate-status-pulse {
+    animation: leash-pulse-dot 2.4s ease-in-out infinite;
+  }
+
+  @keyframes leash-shimmer {
+    0% {
+      transform: translateX(-100%);
+    }
+    100% {
+      transform: translateX(100%);
+    }
+  }
+
+  .skeleton-shimmer::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+    animation: leash-shimmer 1.6s ease-in-out infinite;
+  }
+
+  :root[data-theme="light"] .skeleton-shimmer::after {
+    background: linear-gradient(90deg, transparent, rgba(9, 9, 11, 0.05), transparent);
+  }
+}

@@ -732,5 +732,112 @@ export function applyDemoAction(
     };
   }
 
+  if (functionName === "register") {
+    const [handle, displayName, metadataURI] = args as [string, string, string];
+    const clean = (handle ?? "").trim().toLowerCase();
+    const id = handleId(clean);
+    const payee: Payee = {
+      wallet: DEMO_OWNER,
+      registeredAt: BASE_TIME,
+      verified: true,
+      handle: clean,
+      displayName: (displayName ?? clean).trim(),
+      metadataURI: (metadataURI ?? "").trim(),
+    };
+    const feedItem: FeedItem = {
+      key: `${tx}-0`,
+      block: nextBlock,
+      tx,
+      kind: "info",
+      category: "payee",
+      badge: "Registered",
+      eventName: "PayeeRegistered",
+      title: `Payee "${clean}" registered`,
+      detail: `${payee.displayName} · ${short(DEMO_OWNER)}`,
+      simulated: true,
+    };
+    return {
+      ok: true,
+      tx,
+      next: {
+        ...prev,
+        block: nextBlock,
+        dirty: true,
+        merchant: { handleId: id, payee },
+        feed: [feedItem, ...prev.feed],
+      },
+    };
+  }
+
+  if (functionName === "agentPayInvoice") {
+    const invoiceId = BigInt(args[0]);
+    const inv = prev.invoices.find((x) => x.id === invoiceId && x.status === 1);
+    if (!inv) return { next: prev, tx, ok: false, err: "Invoice is not open." };
+    if (prev.owner.frozen) return { next: prev, tx, ok: false, err: "Vault is frozen." };
+    const mandate = prev.owner.mandates.find((m) => m.active && !m.revoked);
+    if (!mandate) return { next: prev, tx, ok: false, err: "No active mandate." };
+    if (!inv.payee.verified && mandate.verifiedPayeesOnly) {
+      return { next: prev, tx, ok: false, err: "Payee is not verified in PayeeRegistry." };
+    }
+    if (inv.amount > mandate.perTxCap) {
+      return { next: prev, tx, ok: false, err: "Exceeds per-payment hard cap." };
+    }
+    if (prev.owner.available < inv.amount) {
+      return { next: prev, tx, ok: false, err: "Not enough available tUSD8 in vault." };
+    }
+
+    const invoices = prev.invoices.map((x) =>
+      x.id === invoiceId ? { ...x, status: 2, paidBy: DEMO_OWNER, paidAt: BASE_TIME } : x,
+    );
+    const mandates = prev.owner.mandates.map((m) => {
+      if (m.id !== mandate.id) return m;
+      const spentInPeriod = m.spentInPeriod + inv.amount;
+      const remaining = spentInPeriod >= m.periodBudget ? 0n : m.periodBudget - spentInPeriod;
+      return { ...m, spentInPeriod, totalSpent: m.totalSpent + inv.amount, remaining };
+    });
+    const newEvents: FeedItem[] = [
+      {
+        key: `${tx}-1`,
+        block: nextBlock,
+        tx,
+        kind: "ok",
+        category: "payment",
+        badge: "Executed",
+        eventName: "PaymentExecuted",
+        title: `Paid ${fmtUsd(inv.amount)} tUSD8 → ${inv.payee.handle}`,
+        detail: `Mandate #${mandate.id} · Invoice #${inv.id} · Autonomous`,
+        simulated: true,
+      },
+      {
+        key: `${tx}-0`,
+        block: nextBlock,
+        tx,
+        kind: "ok",
+        category: "invoice",
+        badge: "Settled",
+        eventName: "InvoicePaid",
+        title: `Invoice #${inv.id} settled`,
+        detail: `${fmtUsd(inv.amount)} tUSD8 → ${short(inv.merchant)}`,
+        simulated: true,
+      },
+    ];
+    return {
+      ok: true,
+      tx,
+      next: {
+        ...prev,
+        block: nextBlock,
+        dirty: true,
+        owner: {
+          ...prev.owner,
+          available: prev.owner.available - inv.amount,
+          mandates,
+        },
+        invoices,
+        feed: [...newEvents, ...prev.feed],
+      },
+    };
+  }
+
   return { next: prev, tx, ok: false, err: `Unsupported preview action: ${functionName}` };
 }

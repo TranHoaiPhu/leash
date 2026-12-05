@@ -1,24 +1,38 @@
-import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownToLine,
-  ArrowRight,
   ArrowUpFromLine,
-  CheckCircle2,
+  Check,
+  Clock,
   Inbox,
   KeyRound,
+  PauseCircle,
   Plus,
   ShieldAlert,
-  ShieldCheck,
   Snowflake,
+  Trash2,
   X,
-  XCircle,
 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { erc20Abi, isAddress, parseUnits, type Address } from "viem";
 import { mandateVaultAbi } from "../../../shared/abi.ts";
-import { deployment as dep, isAevum, publicClient as pc } from "../config.ts";
-import { fmtUsd, handleId, isSuspicious, short, type InvoiceRow, type OwnerState } from "../data.ts";
-import { AddressChip, EmptyState, Field, SkeletonRows, StatusTag } from "./Primitives.tsx";
+import { AddressChip, EmptyState, PayeeAvatarChip, SkeletonRows } from "./Primitives.tsx";
+import { Badge } from "@/components/ui/badge.tsx";
+import { Button } from "@/components/ui/button.tsx";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card.tsx";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog.tsx";
+import { Input, Label } from "@/components/ui/input.tsx";
+import { InfoHint, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip.tsx";
+import { deployment as dep, isAevum, publicClient as pc } from "@/config.ts";
+import { fmtUsd, handleId, isSuspicious, short, type Mandate, type OwnerState } from "@/data.ts";
+import { cn } from "@/lib/utils.ts";
 
 export type SendFn = (
   label: string,
@@ -35,66 +49,107 @@ const usd = (s: string) => {
   }
 };
 
-function formatExpiry(sec: bigint): string {
-  const d = new Date(Number(sec) * 1000);
-  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+function formatDateUtc(sec: bigint): string {
+  return new Date(Number(sec) * 1000).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function formatExpiryCountdown(sec: bigint): string {
+  const diffSec = Number(sec) - Math.floor(Date.now() / 1000);
+  if (diffSec <= 0) return "Expired";
+  const days = Math.ceil(diffSec / 86_400);
+  if (days >= 1) return `${days}d left`;
+  const hours = Math.max(1, Math.ceil(diffSec / 3600));
+  return `${hours}h left`;
+}
+
+function BudgetRing({ pct, status }: { pct: number; status: "active" | "frozen" | "revoked" | "expired" }) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const r = 34;
+  const c = 2 * Math.PI * r;
+  const offset = c - (clamped / 100) * c;
+  const stroke =
+    status === "revoked" || status === "frozen" || clamped >= 95
+      ? "var(--tone-danger-fg)"
+      : clamped >= 75
+        ? "var(--tone-warn-fg)"
+        : "var(--accent)";
+
+  return (
+    <div className="relative h-[84px] w-[84px] shrink-0 flex items-center justify-center">
+      <svg width="84" height="84" viewBox="0 0 84 84" className="-rotate-90" aria-hidden="true">
+        <circle cx="42" cy="42" r={r} fill="none" stroke="var(--line-strong)" strokeWidth="6" />
+        <circle
+          cx="42"
+          cy="42"
+          r={r}
+          fill="none"
+          stroke={stroke}
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          className="transition-all duration-300"
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="font-mono text-base font-semibold text-ink tabular">{clamped}%</span>
+        <span className="text-[10px] uppercase tracking-wider text-muted">used</span>
+      </div>
+    </div>
+  );
 }
 
 export function OwnerView({
   me,
   state,
-  invoices,
   loading,
   error,
   isDemo,
   isReadOnly,
   send,
-  onOpenInvoices,
   onRefresh,
-  onConnect,
 }: {
   me: Address;
   state?: OwnerState;
-  invoices: InvoiceRow[];
   loading: boolean;
   error?: string;
   isDemo: boolean;
   isReadOnly: boolean;
   send: SendFn;
-  onOpenInvoices: () => void;
   onRefresh: () => void;
-  onConnect: () => void;
 }) {
-  const [showNewMandate, setShowNewMandate] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [fundsOpen, setFundsOpen] = useState(false);
+  const [confirmFreeze, setConfirmFreeze] = useState(false);
+  const [revokeTarget, setRevokeTarget] = useState<Mandate | null>(null);
 
   if (loading && !state) {
     return (
-      <div className="panel">
-        <div className="panel-head">
-          <div>
-            <h2 className="panel-title">Loading vault state</h2>
-            <p className="panel-sub">Reading balances, mandates, and pending approvals from chain…</p>
-          </div>
-        </div>
+      <Card>
         <SkeletonRows count={5} />
-      </div>
+      </Card>
     );
   }
 
   if (error && !state) {
     return (
-      <div className="panel">
+      <Card>
         <EmptyState
-          icon={<AlertTriangle size={18} strokeWidth={1.8} />}
-          title="Unable to load vault data"
-          description={error}
+          icon={<AlertTriangle className="h-5 w-5" />}
+          title="Vault unavailable"
+          subtitle={error}
           action={
-            <button type="button" className="btn btn-secondary" onClick={onRefresh}>
+            <Button variant="secondary" size="sm" onClick={onRefresh}>
               Retry
-            </button>
+            </Button>
           }
         />
-      </div>
+      </Card>
     );
   }
 
@@ -102,27 +157,25 @@ export function OwnerView({
 
   const pending = state.requests.filter((r) => r.status === 1);
   const activeMandates = state.mandates.filter((m) => m.active && !m.revoked);
-  const myInvoices = invoices.filter((x) => x.billTo.toLowerCase() === me.toLowerCase());
-  const flaggedCount = myInvoices.filter((x) => isSuspicious(x.memo) || !x.payee.verified).length;
   const vaultAddr = dep?.vault ?? ("0x0000000000000000000000000000000000000000" as Address);
 
   return (
-    <div className="console-stack">
-      {/* Emergency frozen alert */}
-      {state.frozen && (
-        <div className="alert-banner alert-danger" role="alert">
-          <div className="alert-banner-copy">
-            <Snowflake size={16} strokeWidth={2} />
-            <div>
-              <strong>Emergency freeze active.</strong> MandateVault is rejecting every agent transaction for your address until unfrozen.
-            </div>
+    <div className="space-y-6">
+      {/* Emergency frozen banner */}
+      {state.frozen ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--tone-danger-border)] bg-[var(--tone-danger-bg)] px-5 py-3.5"
+        >
+          <div className="flex items-center gap-2.5 text-sm font-medium text-[var(--tone-danger-fg)]">
+            <Snowflake className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Vault frozen — all agent payments blocked.</span>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
+          <Button
+            size="sm"
             disabled={isReadOnly}
             onClick={() =>
-              send("Unfreeze all agents", {
+              send("Unfreeze agents", {
                 address: vaultAddr,
                 abi: mandateVaultAbi,
                 functionName: "setFrozen",
@@ -130,247 +183,138 @@ export function OwnerView({
               })
             }
           >
-            Unfreeze agents
-          </button>
+            Unfreeze
+          </Button>
         </div>
-      )}
+      ) : null}
 
-      {/* 4-column Treasury KPI strip */}
-      <section className="kpi-strip" aria-label="Vault summary">
-        <div className="kpi-cell">
-          <div className="kpi-label">Available in vault</div>
-          <div className="kpi-value tabular">
-            {fmtUsd(state.available)} <span className="kpi-unit">tUSD8</span>
-          </div>
-          <div className="kpi-meta">Spendable within active mandates</div>
-        </div>
-        <div className="kpi-cell">
-          <div className="kpi-label">Reserved for approvals</div>
-          <div className="kpi-value tabular">
-            {fmtUsd(state.reserved)} <span className="kpi-unit">tUSD8</span>
-          </div>
-          <div className="kpi-meta">
-            {pending.length === 0 ? "No funds locked" : `Locked by ${pending.length} pending request${pending.length > 1 ? "s" : ""}`}
-          </div>
-        </div>
-        <div className="kpi-cell">
-          <div className="kpi-label">Connected wallet</div>
-          <div className="kpi-value tabular">
-            {fmtUsd(state.walletBal)} <span className="kpi-unit">tUSD8</span>
-          </div>
-          <div className="kpi-meta mono">{short(me)}</div>
-        </div>
-        <div className="kpi-cell">
-          <div className="kpi-label">Vault status</div>
-          <div className="kpi-status-row">
-            {state.frozen ? (
-              <StatusTag tone="danger">Frozen</StatusTag>
-            ) : activeMandates.length > 0 ? (
-              <StatusTag tone="success">Active</StatusTag>
-            ) : (
-              <StatusTag tone="neutral">Idle</StatusTag>
-            )}
-          </div>
-          <div className="kpi-meta">
-            {activeMandates.length} active mandate{activeMandates.length === 1 ? "" : "s"} · {pending.length} pending
-          </div>
-        </div>
-      </section>
-
-      {/* Primary 2-column split: Vault Controls + Approval Inbox */}
-      <div className="two-col">
-        <VaultPanel state={state} isReadOnly={isReadOnly} isDemo={isDemo} send={send} onConnect={onConnect} />
-
-        {/* Approval Inbox */}
-        <section className="panel" aria-labelledby="approvals-heading">
-          <div className="panel-head">
-            <div>
-              <h2 id="approvals-heading" className="panel-title">
-                Approval inbox
-                {pending.length > 0 ? (
-                  <StatusTag tone="warning" dot={false}>
-                    {pending.length} pending
-                  </StatusTag>
-                ) : (
-                  <StatusTag tone="neutral" dot={false}>
-                    0 pending
-                  </StatusTag>
-                )}
-              </h2>
-              <p className="panel-sub">Payments over auto-pay threshold or period budget pause here with funds reserved.</p>
+      {/* Top Treasury KPI strip + Primary actions */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 flex-1">
+          <div className="card-surface rounded-2xl px-4 py-3.5">
+            <div className="flex items-center justify-between text-xs text-muted">
+              <span>Vault available</span>
+              <InfoHint text="Spendable tUSD8 inside MandateVault." label="Vault available info" />
+            </div>
+            <div className="mt-1.5 font-mono text-xl font-semibold text-ink tabular">
+              {fmtUsd(state.available)}
+              <span className="ml-1 text-xs font-normal text-muted">tUSD8</span>
             </div>
           </div>
 
-          {pending.length === 0 ? (
-            <EmptyState
-              icon={<Inbox size={18} strokeWidth={1.7} />}
-              title="No pending approvals"
-              description="Autonomous payments under your threshold settle directly. Unusual bills or budget overflows queue here for your signature."
-            />
-          ) : (
-            <div className="req-list">
-              {pending.map((r) => {
-                const sus = isSuspicious(r.memo);
-                return (
-                  <article key={String(r.id)} className="req-card">
-                    <div className="req-top">
-                      <div className="req-amount tabular">
-                        {fmtUsd(r.amount)} <span>tUSD8</span>
-                      </div>
-                      <StatusTag tone="warning">
-                        {r.reason === 0 ? "Above auto-pay threshold" : "Over period budget"}
-                      </StatusTag>
-                    </div>
-
-                    <div className="req-payee-row">
-                      <span className="req-payee-name">{r.payee.displayName || r.payee.handle}</span>
-                      <span className="code-chip">{r.payee.handle}</span>
-                      {r.payee.verified ? (
-                        <StatusTag tone="success" dot={false}>
-                          <ShieldCheck size={12} strokeWidth={2.2} />
-                          Verified payee
-                        </StatusTag>
-                      ) : (
-                        <StatusTag tone="danger" dot={false}>
-                          <ShieldAlert size={12} strokeWidth={2.2} />
-                          Unverified
-                        </StatusTag>
-                      )}
-                    </div>
-
-                    <div className="req-meta">
-                      <span>Request #{String(r.id)}</span>
-                      <span className="sep">·</span>
-                      <span>Mandate #{String(r.mandateId)}</span>
-                      {r.invoice && (
-                        <>
-                          <span className="sep">·</span>
-                          <span>Invoice #{String(r.invoiceId)}</span>
-                        </>
-                      )}
-                      <span className="sep">·</span>
-                      <span className="req-wallet">
-                        Payee wallet <AddressChip address={r.payee.wallet} simulated={isDemo} />
-                      </span>
-                    </div>
-
-                    {r.memo && (
-                      <div className={`memo-box ${sus ? "memo-box-danger" : ""}`}>
-                        <div className="memo-box-head">
-                          {sus ? (
-                            <>
-                              <AlertTriangle size={12} strokeWidth={2.2} />
-                              <span>Flagged memo — prompt-injection pattern detected (untrusted)</span>
-                            </>
-                          ) : (
-                            <span>Invoice memo · untrusted input</span>
-                          )}
-                        </div>
-                        <p className="memo-box-text">“{r.memo}”</p>
-                      </div>
-                    )}
-
-                    <div className="req-actions">
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        disabled={isReadOnly}
-                        onClick={() =>
-                          send(`Approve ${fmtUsd(r.amount)} tUSD8 to ${r.payee.handle}`, {
-                            address: vaultAddr,
-                            abi: mandateVaultAbi,
-                            functionName: "approveRequest",
-                            args: [r.id],
-                          })
-                        }
-                      >
-                        <CheckCircle2 size={14} strokeWidth={2} />
-                        Approve &amp; pay
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={isReadOnly}
-                        onClick={() =>
-                          send(`Reject request #${r.id}`, {
-                            address: vaultAddr,
-                            abi: mandateVaultAbi,
-                            functionName: "rejectRequest",
-                            args: [r.id],
-                          })
-                        }
-                      >
-                        <XCircle size={14} strokeWidth={1.9} />
-                        Reject &amp; refund
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
+          <div className="card-surface rounded-2xl px-4 py-3.5">
+            <div className="flex items-center justify-between text-xs text-muted">
+              <span>Reserved</span>
+              <InfoHint text="Escrowed for pending owner approvals." label="Reserved funds info" />
             </div>
-          )}
-        </section>
+            <div className="mt-1.5 font-mono text-xl font-semibold text-ink tabular">
+              {fmtUsd(state.reserved)}
+              <span className="ml-1 text-xs font-normal text-muted">tUSD8</span>
+            </div>
+          </div>
+
+          <div className="card-surface rounded-2xl px-4 py-3.5">
+            <div className="text-xs text-muted">Wallet balance</div>
+            <div className="mt-1.5 font-mono text-xl font-semibold text-ink tabular">
+              {fmtUsd(state.walletBal)}
+              <span className="ml-1 text-xs font-normal text-muted">tUSD8</span>
+            </div>
+          </div>
+
+          <div className="card-surface rounded-2xl px-4 py-3.5">
+            <div className="text-xs text-muted">Vault status</div>
+            <div className="mt-2 flex items-center gap-2">
+              {state.frozen ? (
+                <Badge tone="blocked" dot>
+                  Frozen
+                </Badge>
+              ) : activeMandates.length > 0 ? (
+                <Badge tone="paid" dot pulse>
+                  Active
+                </Badge>
+              ) : (
+                <Badge tone="rejected" dot>
+                  Idle
+                </Badge>
+              )}
+              <span className="font-mono text-xs text-muted tabular">
+                {activeMandates.length} live
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
 
-      {/* Agent Mandates Section */}
-      <section className="panel" aria-labelledby="mandates-heading">
-        <div className="panel-head">
-          <div>
-            <h2 id="mandates-heading" className="panel-title">
-              <KeyRound size={16} strokeWidth={1.9} className="panel-title-icon" />
-              Agent mandates
-              <StatusTag tone="neutral" dot={false}>
-                {state.mandates.length}
-              </StatusTag>
-            </h2>
-            <p className="panel-sub">Scoped session keys authorized to draw from your vault under strict on-chain rules.</p>
-          </div>
-          <button
-            type="button"
-            className={`btn ${showNewMandate ? "btn-secondary" : "btn-primary"} btn-sm`}
-            onClick={() => setShowNewMandate((v) => !v)}
-          >
-            {showNewMandate ? (
-              <>
-                <X size={14} strokeWidth={2} />
-                Close form
-              </>
-            ) : (
-              <>
-                <Plus size={14} strokeWidth={2} />
-                Grant mandate
-              </>
-            )}
-          </button>
-        </div>
-
-        {showNewMandate && (
-          <NewMandateForm
-            me={me}
-            isDemo={isDemo}
-            isReadOnly={isReadOnly}
-            send={send}
-            onCreated={() => setShowNewMandate(false)}
-          />
-        )}
-
-        {state.mandates.length === 0 ? (
-          <EmptyState
-            icon={<KeyRound size={18} strokeWidth={1.7} />}
-            title="No agent mandates yet"
-            description="Grant a scoped session key with per-tx caps, a rolling budget, an expiry, and a verified payee allowlist."
-            action={
-              !showNewMandate ? (
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowNewMandate(true)}>
-                  <Plus size={14} strokeWidth={2} />
-                  Grant first mandate
-                </button>
-              ) : undefined
+      {/* Primary Action Bar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Button size="lg" disabled={isReadOnly} onClick={() => setCreateOpen(true)}>
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          Create mandate
+        </Button>
+        <Button variant="secondary" size="lg" disabled={isReadOnly} onClick={() => setFundsOpen(true)}>
+          <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+          Top up
+        </Button>
+        <Button
+          variant={state.frozen ? "default" : "destructive-outline"}
+          size="lg"
+          disabled={isReadOnly}
+          onClick={() => {
+            if (state.frozen) {
+              send("Unfreeze agents", {
+                address: vaultAddr,
+                abi: mandateVaultAbi,
+                functionName: "setFrozen",
+                args: [false],
+              });
+            } else {
+              setConfirmFreeze(true);
             }
-          />
-        ) : (
-          <div className="mandate-list">
-            {state.mandates.map((m) => {
+          }}
+        >
+          <PauseCircle className="h-4 w-4" aria-hidden="true" />
+          {state.frozen ? "Resume agents" : "Pause all"}
+        </Button>
+
+        {isAevum && !isDemo && state.walletBal === 0n ? (
+          <Button variant="ghost" size="sm" asChild className="ml-auto">
+            <a href="https://faucet.qday.info/en" target="_blank" rel="noreferrer">
+              Claim testnet tUSD8
+            </a>
+          </Button>
+        ) : null}
+      </div>
+
+      {/* Main 2-column grid: Big Mandate Card(s) + Escalated Approvals */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Mandates column */}
+        <section className="lg:col-span-7 space-y-4" aria-labelledby="mandates-title">
+          <div className="flex items-center justify-between">
+            <h2 id="mandates-title" className="text-sm font-semibold text-ink flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-accent" aria-hidden="true" />
+              Mandates
+              <span className="font-mono text-xs font-normal text-muted tabular">
+                ({state.mandates.length})
+              </span>
+            </h2>
+          </div>
+
+          {state.mandates.length === 0 ? (
+            <Card>
+              <EmptyState
+                icon={<KeyRound className="h-5 w-5" />}
+                title="No active mandates"
+                subtitle="Grant a scoped session key with a budget cap and allowlist."
+                action={
+                  <Button size="sm" disabled={isReadOnly} onClick={() => setCreateOpen(true)}>
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                    Create mandate
+                  </Button>
+                }
+              />
+            </Card>
+          ) : (
+            state.mandates.map((m) => {
               const used = m.periodBudget > m.remaining ? m.periodBudget - m.remaining : 0n;
               const pct = Number((used * 100n) / (m.periodBudget || 1n));
               const status: "active" | "revoked" | "frozen" | "expired" = m.revoked
@@ -380,417 +324,497 @@ export function OwnerView({
                     ? "frozen"
                     : "expired"
                   : "active";
-              const statusLabel = status[0].toUpperCase() + status.slice(1);
-              const barTone = pct >= 100 ? "bar-danger" : pct >= 78 ? "bar-warn" : "bar-ok";
-              const periodHours = Number(m.periodLength) / 3600;
+              const tone =
+                status === "active" ? "paid" : status === "expired" ? "rejected" : "blocked";
+              const periodHours = Math.max(1, Math.round(Number(m.periodLength) / 3600));
 
               return (
-                <article key={String(m.id)} className={`mandate-card mandate-${status}`}>
-                  <div className="mandate-head">
-                    <div className="mandate-title-group">
-                      <div className="mandate-title-line">
-                        <span className="mandate-id mono">#{String(m.id)}</span>
-                        <h3 className="mandate-name">{m.label}</h3>
-                        <StatusTag tone={status === "active" ? "success" : status === "expired" ? "neutral" : "danger"}>
-                          {statusLabel}
-                        </StatusTag>
+                <Card
+                  key={String(m.id)}
+                  className={cn("p-5 sm:p-6", status !== "active" && "opacity-75")}
+                >
+                  {/* Card Header */}
+                  <div className="flex flex-wrap items-start justify-between gap-3 pb-5 border-b border-line">
+                    <div className="space-y-1.5 min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs text-muted tabular">#{String(m.id)}</span>
+                        <h3 className="text-base font-semibold tracking-[-0.015em] text-ink truncate">
+                          {m.label}
+                        </h3>
+                        <Badge tone={tone} dot pulse={status === "active"}>
+                          {status[0].toUpperCase() + status.slice(1)}
+                        </Badge>
                       </div>
-                      <div className="mandate-sub">
-                        <span>Session key</span>
+                      <div className="flex flex-wrap items-center gap-2">
                         <AddressChip address={m.agent} simulated={isDemo} />
-                        <span className="sep">·</span>
-                        <span className="mono-soft">0 tUSD8 held</span>
-                        <span className="sep">·</span>
-                        <span>Expires {formatExpiry(m.expiresAt)}</span>
+                        <span className="font-mono text-xs text-muted">0 tUSD8 held</span>
                       </div>
                     </div>
 
-                    {!m.revoked && (
-                      <button
-                        type="button"
-                        className="btn btn-danger-outline btn-sm"
+                    {!m.revoked ? (
+                      <Button
+                        variant="destructive-outline"
+                        size="sm"
                         disabled={isReadOnly}
-                        onClick={() =>
-                          send(`Revoke mandate #${m.id}`, {
-                            address: vaultAddr,
-                            abi: mandateVaultAbi,
-                            functionName: "revokeMandate",
-                            args: [m.id],
-                          })
-                        }
+                        onClick={() => setRevokeTarget(m)}
                       >
-                        Revoke mandate
-                      </button>
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Revoke
+                      </Button>
+                    ) : null}
+                  </div>
+
+                  {/* Budget Ring + Bar */}
+                  <div className="mt-5 flex flex-col sm:flex-row sm:items-center gap-5">
+                    <BudgetRing pct={pct} status={status} />
+
+                    <div className="flex-1 min-w-0 space-y-3">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <div>
+                          <div className="text-xs text-muted">Rolling {periodHours}h budget</div>
+                          <div className="font-mono text-xl font-semibold text-ink tabular">
+                            {fmtUsd(used)}
+                            <span className="text-sm font-normal text-muted">
+                              {" "}
+                              / {fmtUsd(m.periodBudget)} tUSD8
+                            </span>
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs text-[var(--tone-ok-fg)] tabular">
+                          {fmtUsd(m.remaining)} left
+                        </span>
+                      </div>
+
+                      <div
+                        className="h-2 w-full overflow-hidden rounded-full bg-recessed border border-line"
+                        role="progressbar"
+                        aria-label={`Mandate #${m.id} budget utilization`}
+                        aria-valuenow={Math.min(100, pct)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <div
+                          className={cn(
+                            "h-full rounded-full transition-all duration-300",
+                            pct >= 95
+                              ? "bg-[var(--tone-danger-fg)]"
+                              : pct >= 75
+                                ? "bg-[var(--tone-warn-fg)]"
+                                : "bg-accent",
+                          )}
+                          style={{ width: `${Math.min(100, pct)}%` }}
+                        />
+                      </div>
+
+                      {/* Cap, Threshold, Expiry strip */}
+                      <div className="grid grid-cols-3 gap-2 pt-1">
+                        <div className="rounded-xl border border-line bg-recessed px-3 py-2">
+                          <div className="text-[11px] text-muted">Per-tx cap</div>
+                          <div className="font-mono text-sm font-semibold text-ink tabular">
+                            {fmtUsd(m.perTxCap)}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-line bg-recessed px-3 py-2">
+                          <div className="text-[11px] text-muted">Auto-pay</div>
+                          <div className="font-mono text-sm font-semibold text-ink tabular">
+                            ≤ {fmtUsd(m.approvalThreshold)}
+                          </div>
+                        </div>
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <div className="rounded-xl border border-line bg-recessed px-3 py-2 cursor-default">
+                              <div className="text-[11px] text-muted flex items-center gap-1">
+                                <Clock className="h-3 w-3" aria-hidden="true" />
+                                Expiry
+                              </div>
+                              <div className="font-mono text-sm font-semibold text-ink tabular">
+                                {formatExpiryCountdown(m.expiresAt)}
+                              </div>
+                            </div>
+                          </TooltipTrigger>
+                          <TooltipContent>Expires {formatDateUtc(m.expiresAt)} UTC</TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Allowlist avatar chips */}
+                  <div className="mt-5 pt-4 border-t border-line flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-muted mr-1">Payees</span>
+                    {m.allowedPayees && m.allowedPayees.length > 0 ? (
+                      m.allowedPayees.map((h) => <PayeeAvatarChip key={h} handle={h} verified />)
+                    ) : (
+                      <Badge tone="rejected">
+                        {m.restricted ? "Allowlist only" : m.verifiedPayeesOnly ? "Any verified" : "Any payee"}
+                      </Badge>
                     )}
                   </div>
-
-                  {/* Rolling budget progress */}
-                  <div className="budget-block">
-                    <div className="budget-labels">
-                      <span>Rolling {periodHours}h budget utilization</span>
-                      <span className="tabular">
-                        <strong>{fmtUsd(used)}</strong> / {fmtUsd(m.periodBudget)} tUSD8 used ·{" "}
-                        <span className="text-muted">{fmtUsd(m.remaining)} remaining</span>
-                      </span>
-                    </div>
-                    <div className="progress-track" role="progressbar" aria-valuenow={Math.min(100, pct)} aria-valuemin={0} aria-valuemax={100}>
-                      <div className={`progress-fill ${barTone}`} style={{ width: `${Math.min(100, pct)}%` }} />
-                    </div>
-                  </div>
-
-                  {/* Structured 5-column policy parameters */}
-                  <dl className="policy-grid">
-                    <div className="policy-item">
-                      <dt>Auto-pay threshold</dt>
-                      <dd className="tabular">≤ {fmtUsd(m.approvalThreshold)} tUSD8</dd>
-                    </div>
-                    <div className="policy-item">
-                      <dt>Hard cap / payment</dt>
-                      <dd className="tabular">{fmtUsd(m.perTxCap)} tUSD8</dd>
-                    </div>
-                    <div className="policy-item">
-                      <dt>Period budget</dt>
-                      <dd className="tabular">
-                        {fmtUsd(m.periodBudget)} / {periodHours}h
-                      </dd>
-                    </div>
-                    <div className="policy-item">
-                      <dt>Allowed payees</dt>
-                      <dd className="payee-scope-val">
-                        {m.allowedPayees && m.allowedPayees.length > 0 ? (
-                          <span className="chip-row">
-                            {m.allowedPayees.map((h) => (
-                              <span key={h} className="code-chip">
-                                {h}
-                              </span>
-                            ))}
-                          </span>
-                        ) : (
-                          <span>
-                            {m.restricted ? "Allowlist only" : "Any payee"}
-                            {m.verifiedPayeesOnly ? " · Verified" : ""}
-                          </span>
-                        )}
-                      </dd>
-                    </div>
-                    <div className="policy-item">
-                      <dt>Lifetime spent</dt>
-                      <dd className="tabular">{fmtUsd(m.totalSpent)} tUSD8</dd>
-                    </div>
-                  </dl>
-                </article>
+                </Card>
               );
-            })}
-          </div>
-        )}
-      </section>
+            })
+          )}
+        </section>
 
-      {/* Incoming Invoices Table */}
-      <section className="panel" aria-labelledby="owner-invoices-heading">
-        <div className="panel-head">
-          <div>
-            <h2 id="owner-invoices-heading" className="panel-title">
-              Invoices billed to you
-              {flaggedCount > 0 && (
-                <StatusTag tone="danger" dot={false}>
-                  {flaggedCount} flagged
-                </StatusTag>
-              )}
-            </h2>
-            <p className="panel-sub">On-chain invoices in InvoiceBook. Memos are untrusted text scanned for prompt-injection payloads.</p>
-          </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenInvoices}>
-            Agent &amp; Invoices
-            <ArrowRight size={13} strokeWidth={2} />
-          </button>
-        </div>
+        {/* Escalated Approvals column */}
+        <section className="lg:col-span-5" aria-labelledby="approvals-title">
+          <Card>
+            <CardHeader className="border-b border-line pb-3.5">
+              <CardTitle id="approvals-title">
+                Approvals
+                <Badge tone={pending.length > 0 ? "pending" : "rejected"}>
+                  {pending.length}
+                </Badge>
+              </CardTitle>
+              <InfoHint
+                text="Payments above auto-pay threshold pause here with funds reserved until you sign."
+                label="Approvals info"
+              />
+            </CardHeader>
 
-        {myInvoices.length === 0 ? (
-          <EmptyState
-            icon={<Inbox size={18} strokeWidth={1.7} />}
-            title="No invoices billed to this address"
-            description="Registered merchants issue tUSD8 invoices in InvoiceBook. Eligible bills are paid or escalated by your agent."
-          />
-        ) : (
-          <>
-            <div className="table-wrap desktop-only">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th className="col-id">ID</th>
-                    <th>Payee</th>
-                    <th>Memo (untrusted)</th>
-                    <th className="col-num">Amount</th>
-                    <th className="col-status">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {myInvoices.map((r) => {
+            <CardContent className="pt-4">
+              {pending.length === 0 ? (
+                <EmptyState
+                  icon={<Inbox className="h-5 w-5" />}
+                  title="Queue clear"
+                  subtitle="Payments above your threshold appear here."
+                />
+              ) : (
+                <div className="space-y-3">
+                  {pending.map((r) => {
                     const sus = isSuspicious(r.memo);
-                    const statusLabel = ["None", "Open", "Paid", "Cancelled"][r.status] ?? "Unknown";
-                    const statusTone = r.status === 2 ? "success" : r.status === 1 ? "warning" : "neutral";
                     return (
-                      <tr key={String(r.id)} className={sus ? "row-flagged" : undefined}>
-                        <td className="mono col-id">#{String(r.id)}</td>
-                        <td>
-                          <div className="payee-cell">
-                            <span className="code-chip">{r.payee.handle}</span>
-                            {r.payee.verified ? (
-                              <span className="verified-inline" title="Verified in PayeeRegistry">
-                                <ShieldCheck size={13} strokeWidth={2.2} />
-                              </span>
-                            ) : (
-                              <StatusTag tone="danger" dot={false}>
-                                Unverified
-                              </StatusTag>
-                            )}
+                      <article
+                        key={String(r.id)}
+                        className="rounded-xl border border-line bg-recessed/60 p-4 space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-mono text-xl font-semibold text-ink tabular">
+                            {fmtUsd(r.amount)}
+                            <span className="ml-1 text-xs font-normal text-muted">tUSD8</span>
                           </div>
-                        </td>
-                        <td className="memo-td">
-                          {sus && (
-                            <span className="inline-flag">
-                              <AlertTriangle size={12} strokeWidth={2.2} />
-                              Injection risk
-                            </span>
-                          )}
-                          <span className={sus ? "memo-danger-text" : "cell-muted"} title={r.memo}>
-                            {r.memo || "—"}
+                          <Badge tone="pending">
+                            {r.reason === 0 ? "Over threshold" : "Over budget"}
+                          </Badge>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <PayeeAvatarChip handle={r.payee.handle} verified={r.payee.verified} />
+                          <span className="font-mono text-xs text-muted">
+                            Req #{String(r.id)}
+                            {r.invoice ? ` · Inv #${String(r.invoiceId)}` : ""}
                           </span>
-                        </td>
-                        <td className="col-num mono tabular">{fmtUsd(r.amount)} tUSD8</td>
-                        <td className="col-status">
-                          <StatusTag tone={statusTone}>{statusLabel}</StatusTag>
-                        </td>
-                      </tr>
+                        </div>
+
+                        {r.memo ? (
+                          <div
+                            className={cn(
+                              "rounded-lg border px-3 py-2 text-xs",
+                              sus
+                                ? "border-[var(--tone-danger-border)] bg-[var(--tone-danger-bg)] text-[var(--tone-danger-fg)]"
+                                : "border-line bg-surface text-secondary",
+                            )}
+                          >
+                            {sus ? (
+                              <span className="inline-flex items-center gap-1 font-semibold mr-1.5">
+                                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                                Injection risk:
+                              </span>
+                            ) : null}
+                            <span className="line-clamp-2">“{r.memo}”</span>
+                          </div>
+                        ) : null}
+
+                        <div className="grid grid-cols-2 gap-2 pt-1">
+                          <Button
+                            size="sm"
+                            disabled={isReadOnly}
+                            onClick={() =>
+                              send(`Approve ${fmtUsd(r.amount)} tUSD8 → ${r.payee.handle}`, {
+                                address: vaultAddr,
+                                abi: mandateVaultAbi,
+                                functionName: "approveRequest",
+                                args: [r.id],
+                              })
+                            }
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            Approve
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={isReadOnly}
+                            onClick={() =>
+                              send(`Reject request #${r.id}`, {
+                                address: vaultAddr,
+                                abi: mandateVaultAbi,
+                                functionName: "rejectRequest",
+                                args: [r.id],
+                              })
+                            }
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            Reject
+                          </Button>
+                        </div>
+                      </article>
                     );
                   })}
-                </tbody>
-              </table>
-            </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        </section>
+      </div>
 
-            {/* Mobile stacked cards (<640px) */}
-            <div className="mobile-cards mobile-only">
-              {myInvoices.map((r) => {
-                const sus = isSuspicious(r.memo);
-                const statusLabel = ["None", "Open", "Paid", "Cancelled"][r.status] ?? "Unknown";
-                const statusTone = r.status === 2 ? "success" : r.status === 1 ? "warning" : "neutral";
-                return (
-                  <div key={String(r.id)} className={`mobile-card ${sus ? "mobile-card-flagged" : ""}`}>
-                    <div className="mobile-card-top">
-                      <div className="payee-cell">
-                        <span className="mono text-muted">#{String(r.id)}</span>
-                        <span className="code-chip">{r.payee.handle}</span>
-                        {r.payee.verified ? (
-                          <span className="verified-inline">
-                            <ShieldCheck size={13} strokeWidth={2.2} />
-                          </span>
-                        ) : (
-                          <StatusTag tone="danger" dot={false}>
-                            Unverified
-                          </StatusTag>
-                        )}
-                      </div>
-                      <StatusTag tone={statusTone}>{statusLabel}</StatusTag>
-                    </div>
-                    <div className="mobile-card-amt tabular">{fmtUsd(r.amount)} tUSD8</div>
-                    {r.memo && (
-                      <div className={`mobile-card-memo ${sus ? "memo-danger-text" : ""}`}>
-                        {sus && (
-                          <span className="inline-flag">
-                            <AlertTriangle size={11} strokeWidth={2.2} />
-                            Injection risk
-                          </span>
-                        )}
-                        {r.memo}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </section>
+      {/* Modals */}
+      <CreateMandateDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        me={me}
+        isDemo={isDemo}
+        isReadOnly={isReadOnly}
+        send={send}
+      />
+
+      <VaultFundsDialog
+        open={fundsOpen}
+        onOpenChange={setFundsOpen}
+        state={state}
+        isDemo={isDemo}
+        isReadOnly={isReadOnly}
+        send={send}
+      />
+
+      {/* Destructive confirmation: Freeze all agents */}
+      <Dialog open={confirmFreeze} onOpenChange={setConfirmFreeze}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Pause all agent mandates?</DialogTitle>
+            <DialogDescription>
+              MandateVault will reject every autonomous payment until you unfreeze.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="secondary" autoFocus onClick={() => setConfirmFreeze(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={isReadOnly}
+              onClick={async () => {
+                setConfirmFreeze(false);
+                await send("Freeze all agents", {
+                  address: vaultAddr,
+                  abi: mandateVaultAbi,
+                  functionName: "setFrozen",
+                  args: [true],
+                });
+              }}
+            >
+              <Snowflake className="h-4 w-4" aria-hidden="true" />
+              Freeze vault
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Destructive confirmation: Revoke mandate */}
+      <Dialog open={Boolean(revokeTarget)} onOpenChange={(o) => !o && setRevokeTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Revoke mandate #{revokeTarget ? String(revokeTarget.id) : ""}?</DialogTitle>
+            <DialogDescription>
+              {revokeTarget
+                ? `Session key ${short(revokeTarget.agent)} loses vault access immediately and permanently.`
+                : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="secondary" autoFocus onClick={() => setRevokeTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={isReadOnly || !revokeTarget}
+              onClick={async () => {
+                if (!revokeTarget) return;
+                const target = revokeTarget;
+                setRevokeTarget(null);
+                await send(`Revoke mandate #${target.id}`, {
+                  address: vaultAddr,
+                  abi: mandateVaultAbi,
+                  functionName: "revokeMandate",
+                  args: [target.id],
+                });
+              }}
+            >
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
+              Revoke permanently
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-function VaultPanel({
+function VaultFundsDialog({
+  open,
+  onOpenChange,
   state,
-  isReadOnly,
   isDemo,
+  isReadOnly,
   send,
-  onConnect,
 }: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
   state: OwnerState;
-  isReadOnly: boolean;
   isDemo: boolean;
+  isReadOnly: boolean;
   send: SendFn;
-  onConnect: () => void;
 }) {
-  const [amt, setAmt] = useState("5");
+  const [mode, setMode] = useState<"deposit" | "withdraw">("deposit");
+  const [amt, setAmt] = useState("10");
   const vaultAddr = dep?.vault ?? ("0x0000000000000000000000000000000000000000" as Address);
   const tokenAddr = dep?.token ?? ("0x0000000000000000000000000000000000000000" as Address);
-  const parsedAmt = usd(amt);
-  const needsApprove = !isDemo && state.allowance < parsedAmt;
+  const parsed = usd(amt);
+  const needsApprove = mode === "deposit" && !isDemo && state.allowance < parsed;
 
   return (
-    <section className="panel" aria-labelledby="vault-heading">
-      <div className="panel-head">
-        <div>
-          <h2 id="vault-heading" className="panel-title">
-            Vault treasury
-          </h2>
-          <p className="panel-sub">Fund or withdraw spendable tUSD8. Reserved funds stay locked until resolved.</p>
-        </div>
-      </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Vault funds</DialogTitle>
+          <DialogDescription>
+            Available: {fmtUsd(state.available)} tUSD8 · Wallet: {fmtUsd(state.walletBal)} tUSD8
+          </DialogDescription>
+        </DialogHeader>
 
-      <div className="vault-form">
-        <div className="input-group">
-          <input
-            type="text"
-            inputMode="decimal"
-            value={amt}
-            onChange={(e) => setAmt(e.target.value)}
-            aria-label="Amount in tUSD8"
-            placeholder="0.00"
-            className="input-with-unit tabular"
-          />
-          <span className="input-unit mono">tUSD8</span>
-        </div>
-
-        <div className="preset-row">
-          {["5", "25", "100"].map((v) => (
-            <button key={v} type="button" className="preset-btn mono" onClick={() => setAmt(v)}>
-              {v}
+        <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-recessed p-1 border border-line mb-4">
+          {(["deposit", "withdraw"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              className={cn(
+                "rounded-lg py-2 text-xs font-medium capitalize transition-colors cursor-pointer",
+                mode === m ? "bg-surface text-ink shadow-xs" : "text-secondary hover:text-ink",
+              )}
+            >
+              {m}
             </button>
           ))}
-          <button
-            type="button"
-            className="preset-btn mono"
-            onClick={() => setAmt((Number(state.available) / 1_000_000).toString())}
-          >
-            Max withdraw
-          </button>
         </div>
 
-        <div className="vault-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={isReadOnly || parsedAmt <= 0n}
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="vault-amount">Amount (tUSD8)</Label>
+            <Input
+              id="vault-amount"
+              inputMode="decimal"
+              value={amt}
+              onChange={(e) => setAmt(e.target.value)}
+              placeholder="0.00"
+              className="font-mono tabular text-base"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {["5", "25", "100"].map((v) => (
+              <Button key={v} variant="secondary" size="xs" className="font-mono" onClick={() => setAmt(v)}>
+                {v}
+              </Button>
+            ))}
+            {mode === "withdraw" ? (
+              <Button
+                variant="secondary"
+                size="xs"
+                className="font-mono"
+                onClick={() => setAmt((Number(state.available) / 1_000_000).toString())}
+              >
+                Max
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={isReadOnly || parsed <= 0n || (mode === "withdraw" && parsed > state.available)}
             onClick={async () => {
-              const v = usd(amt);
-              if (v <= 0n) return;
-              if (
-                !isDemo &&
-                state.allowance < v &&
-                !(await send(`Allow vault to transfer ${amt} tUSD8`, {
-                  address: tokenAddr,
-                  abi: erc20Abi,
-                  functionName: "approve",
-                  args: [vaultAddr, v],
-                }))
-              ) {
-                return;
+              if (mode === "deposit") {
+                if (
+                  !isDemo &&
+                  state.allowance < parsed &&
+                  !(await send(`Approve ${amt} tUSD8`, {
+                    address: tokenAddr,
+                    abi: erc20Abi,
+                    functionName: "approve",
+                    args: [vaultAddr, parsed],
+                  }))
+                ) {
+                  return;
+                }
+                const ok = await send(`Deposit ${amt} tUSD8`, {
+                  address: vaultAddr,
+                  abi: mandateVaultAbi,
+                  functionName: "deposit",
+                  args: [parsed],
+                });
+                if (ok) onOpenChange(false);
+              } else {
+                const ok = await send(`Withdraw ${amt} tUSD8`, {
+                  address: vaultAddr,
+                  abi: mandateVaultAbi,
+                  functionName: "withdraw",
+                  args: [parsed],
+                });
+                if (ok) onOpenChange(false);
               }
-              await send(`Deposit ${amt} tUSD8`, {
-                address: vaultAddr,
-                abi: mandateVaultAbi,
-                functionName: "deposit",
-                args: [v],
-              });
             }}
           >
-            <ArrowDownToLine size={14} strokeWidth={2} />
-            {needsApprove ? "Approve & deposit" : "Deposit"}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary"
-            disabled={isReadOnly || parsedAmt <= 0n || parsedAmt > state.available}
-            onClick={() =>
-              send(`Withdraw ${amt} tUSD8`, {
-                address: vaultAddr,
-                abi: mandateVaultAbi,
-                functionName: "withdraw",
-                args: [usd(amt)],
-              })
-            }
-          >
-            <ArrowUpFromLine size={14} strokeWidth={1.9} />
-            Withdraw
-          </button>
-        </div>
-
-        {isReadOnly && (
-          <div className="inline-note">
-            Read-only address view.{" "}
-            <button type="button" className="link-btn" onClick={onConnect}>
-              Connect wallet
-            </button>{" "}
-            to sign vault transactions.
-          </div>
-        )}
-
-        {isAevum && !isDemo && state.walletBal === 0n && (
-          <div className="inline-note inline-note-warn">
-            Need test tokens? Claim tQDAY and tUSD8 at{" "}
-            <a href="https://faucet.qday.info/en" target="_blank" rel="noreferrer">
-              faucet.qday.info
-            </a>
-            .
-          </div>
-        )}
-      </div>
-
-      <div className="divider" />
-
-      <div className="kill-row">
-        <div>
-          <div className="kill-title">Emergency stop</div>
-          <div className="kill-desc">Immediately blocks every agent mandate on this vault in one transaction.</div>
-        </div>
-        <button
-          type="button"
-          className={`btn btn-sm ${state.frozen ? "btn-primary" : "btn-danger-outline"}`}
-          disabled={isReadOnly}
-          onClick={() =>
-            send(state.frozen ? "Unfreeze agents" : "Freeze all agents", {
-              address: vaultAddr,
-              abi: mandateVaultAbi,
-              functionName: "setFrozen",
-              args: [!state.frozen],
-            })
-          }
-        >
-          <Snowflake size={13} strokeWidth={2} />
-          {state.frozen ? "Unfreeze" : "Freeze all"}
-        </button>
-      </div>
-    </section>
+            {mode === "deposit" ? (
+              <>
+                <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
+                {needsApprove ? "Approve & deposit" : "Deposit"}
+              </>
+            ) : (
+              <>
+                <ArrowUpFromLine className="h-4 w-4" aria-hidden="true" />
+                Withdraw
+              </>
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
-function NewMandateForm({
+function CreateMandateDialog({
+  open,
+  onOpenChange,
   me,
   isDemo,
   isReadOnly,
   send,
-  onCreated,
 }: {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
   me: Address;
   isDemo: boolean;
   isReadOnly: boolean;
   send: SendFn;
-  onCreated: () => void;
 }) {
   const [f, setF] = useState({
-    agent: "",
-    label: "Ops bill-pay agent",
+    agent: isDemo ? "0x70997970C51812dc3A010C7d01b50e0d17dc79C8" : "",
+    label: "API compute runner",
     perTx: "4",
-    budget: "6",
+    budget: "10",
     hours: "24",
     threshold: "2",
     days: "30",
@@ -803,13 +827,13 @@ function NewMandateForm({
 
   const problems = useMemo(() => {
     const p: string[] = [];
-    if (!isAddress(f.agent)) p.push("Enter a valid 0x agent session key address (generate via `npm -w agent run keygen`).");
-    else if (f.agent.toLowerCase() === me.toLowerCase()) p.push("Use a dedicated session key for the agent, not your owner wallet.");
-    if (Number(f.perTx) <= 0) p.push("Hard cap per payment must be greater than zero.");
-    if (Number(f.threshold) < 0 || Number(f.threshold) > Number(f.perTx)) p.push("Auto-pay threshold must be between 0 and the hard cap.");
-    if (Number(f.budget) < Number(f.perTx)) p.push("Period budget must be greater than or equal to the hard cap.");
-    if (Number(f.hours) <= 0) p.push("Period length must be positive.");
-    if (Number(f.days) > 90 || Number(f.days) <= 0) p.push("Expiry must be between 1 and 90 days.");
+    if (!isAddress(f.agent)) p.push("Valid 0x agent session address required.");
+    else if (f.agent.toLowerCase() === me.toLowerCase()) p.push("Agent key must differ from owner.");
+    if (Number(f.perTx) <= 0) p.push("Per-tx cap must exceed 0.");
+    if (Number(f.threshold) < 0 || Number(f.threshold) > Number(f.perTx))
+      p.push("Auto-pay threshold must be ≤ cap.");
+    if (Number(f.budget) < Number(f.perTx)) p.push("Period budget must be ≥ cap.");
+    if (Number(f.days) <= 0 || Number(f.days) > 90) p.push("Expiry must be 1–90 days.");
     return p;
   }, [f, me]);
 
@@ -821,113 +845,114 @@ function NewMandateForm({
   const vaultAddr = dep?.vault ?? ("0x0000000000000000000000000000000000000000" as Address);
 
   return (
-    <div className="mandate-drawer">
-      <div className="mandate-drawer-head">
-        <div>
-          <h3 className="drawer-title">Configure new mandate</h3>
-          <p className="drawer-sub">Define exact spending bounds enforced by MandateVault.sol. The agent key holds zero tUSD8.</p>
-        </div>
-        {isDemo && !f.agent && (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => setF({ ...f, agent: "0x70997970C51812dc3A010C7d01b50e0d17dc79C8", label: "API compute runner" })}
-          >
-            Fill sample agent key
-          </button>
-        )}
-      </div>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[36rem]">
+        <DialogHeader>
+          <DialogTitle>Create mandate</DialogTitle>
+          <DialogDescription>Set on-chain spending bounds for an agent session key.</DialogDescription>
+        </DialogHeader>
 
-      <div className="form-grid">
-        <Field label="Agent session key" hint="Public 0x address only; holds gas (tQDAY), never tUSD8.">
-          <input value={f.agent} onChange={set("agent")} placeholder="0x…" className="mono" />
-        </Field>
-        <Field label="Mandate label" hint="Human-readable identifier logged on-chain.">
-          <input value={f.label} onChange={set("label")} placeholder="Ops bill-pay agent" />
-        </Field>
-        <Field label="Allowed payee handles" hint="Comma-separated. Leave blank to allow any registered payee.">
-          <input value={f.payees} onChange={set("payees")} placeholder="acme-cloud, gpu-minutes" className="mono" />
-        </Field>
-        <Field label="Auto-pay threshold (tUSD8)" hint="Payments above this pause for owner approval.">
-          <input value={f.threshold} onChange={set("threshold")} inputMode="decimal" className="tabular" />
-        </Field>
-        <Field label="Hard cap / payment (tUSD8)" hint="Payments above this revert immediately.">
-          <input value={f.perTx} onChange={set("perTx")} inputMode="decimal" className="tabular" />
-        </Field>
-        <Field label="Rolling budget (tUSD8)" hint="Maximum autonomous spend per period.">
-          <input value={f.budget} onChange={set("budget")} inputMode="decimal" className="tabular" />
-        </Field>
-        <Field label="Period window (hours)">
-          <input value={f.hours} onChange={set("hours")} inputMode="numeric" className="tabular" />
-        </Field>
-        <Field label="Expires in (days, max 90)">
-          <input value={f.days} onChange={set("days")} inputMode="numeric" className="tabular" />
-        </Field>
-        <div className="field checkbox-field">
-          <span className="field-label">Payee attestation</span>
-          <label className="checkbox-wrap">
-            <input type="checkbox" checked={f.verified} onChange={set("verified")} />
-            <span>Require verified payees only</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="sm:col-span-2 space-y-1.5">
+            <Label htmlFor="m-agent">Agent session key (0x)</Label>
+            <Input id="m-agent" value={f.agent} onChange={set("agent")} placeholder="0x…" className="font-mono" />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="m-label">Label</Label>
+            <Input id="m-label" value={f.label} onChange={set("label")} />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="m-payees">Allowlist handles</Label>
+            <Input
+              id="m-payees"
+              value={f.payees}
+              onChange={set("payees")}
+              placeholder="acme-cloud, gpu-minutes"
+              className="font-mono"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="m-threshold">Auto-pay ≤ (tUSD8)</Label>
+            <Input id="m-threshold" value={f.threshold} onChange={set("threshold")} inputMode="decimal" className="font-mono tabular" />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="m-pertx">Per-tx cap (tUSD8)</Label>
+            <Input id="m-pertx" value={f.perTx} onChange={set("perTx")} inputMode="decimal" className="font-mono tabular" />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="m-budget">Period budget (tUSD8)</Label>
+            <Input id="m-budget" value={f.budget} onChange={set("budget")} inputMode="decimal" className="font-mono tabular" />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1.5">
+              <Label htmlFor="m-hours">Window (h)</Label>
+              <Input id="m-hours" value={f.hours} onChange={set("hours")} inputMode="numeric" className="font-mono tabular" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="m-days">Expiry (d)</Label>
+              <Input id="m-days" value={f.days} onChange={set("days")} inputMode="numeric" className="font-mono tabular" />
+            </div>
+          </div>
+
+          <label className="sm:col-span-2 flex items-center gap-2.5 text-sm text-ink pt-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={f.verified}
+              onChange={set("verified")}
+              className="h-4 w-4 rounded accent-[var(--accent)]"
+            />
+            <span>Verified payees only</span>
           </label>
-          <span className="field-hint">Blocks look-alike or unattested handles in PayeeRegistry.</span>
         </div>
-      </div>
 
-      {/* Live policy preview strip */}
-      <div className="policy-preview">
-        <span className="policy-preview-label">Policy summary</span>
-        <p>
-          Auto-pay up to <strong>{f.threshold || "0"} tUSD8</strong>, escalate up to{" "}
-          <strong>{f.perTx || "0"} tUSD8</strong>, rolling cap{" "}
-          <strong>
-            {f.budget || "0"} tUSD8 / {f.hours || "24"}h
-          </strong>
-          , {parsedHandles.length > 0 ? `allowlist [${parsedHandles.join(", ")}]` : "any registered payee"}
-          {f.verified ? " (verified only)" : ""}, expires in <strong>{f.days || "30"}d</strong>.
-        </p>
-      </div>
+        {problems.length > 0 ? (
+          <div role="alert" className="mt-3 rounded-xl border border-[var(--tone-danger-border)] bg-[var(--tone-danger-bg)] px-3.5 py-2.5 text-xs text-[var(--tone-danger-fg)]">
+            {problems[0]}
+          </div>
+        ) : null}
 
-      {problems.length > 0 && (
-        <ul className="validation-list" role="alert">
-          {problems.map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
-      )}
-
-      <div className="drawer-footer">
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={isReadOnly || problems.length > 0}
-          onClick={async () => {
-            const nowSec = isDemo ? BigInt(Math.floor(Date.now() / 1000)) : (await pc.getBlock()).timestamp;
-            const payeeIds = parsedHandles.map(handleId);
-            const ok = await send(`Grant mandate "${f.label}"`, {
-              address: vaultAddr,
-              abi: mandateVaultAbi,
-              functionName: "createMandate",
-              args: [
-                {
-                  agent: f.agent as Address,
-                  perTxCap: usd(f.perTx),
-                  periodBudget: usd(f.budget),
-                  periodLength: BigInt(Math.round(Number(f.hours) * 3600)),
-                  expiresAt: nowSec + BigInt(Math.round(Number(f.days) * 86400)),
-                  approvalThreshold: usd(f.threshold),
-                  verifiedPayeesOnly: f.verified,
-                  label: f.label,
-                },
-                payeeIds,
-                ...(isDemo ? [parsedHandles] : []),
-              ],
-            });
-            if (ok) onCreated();
-          }}
-        >
-          Review &amp; sign mandate
-        </button>
-      </div>
-    </div>
+        <DialogFooter>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            disabled={isReadOnly || problems.length > 0}
+            onClick={async () => {
+              const nowSec = isDemo
+                ? BigInt(Math.floor(Date.now() / 1000))
+                : (await pc.getBlock()).timestamp;
+              const ok = await send(`Grant "${f.label}"`, {
+                address: vaultAddr,
+                abi: mandateVaultAbi,
+                functionName: "createMandate",
+                args: [
+                  {
+                    agent: f.agent as Address,
+                    perTxCap: usd(f.perTx),
+                    periodBudget: usd(f.budget),
+                    periodLength: BigInt(Math.max(3600, Math.round(Number(f.hours) * 3600))),
+                    expiresAt: nowSec + BigInt(Math.round(Number(f.days) * 86400)),
+                    approvalThreshold: usd(f.threshold),
+                    verifiedPayeesOnly: f.verified,
+                    label: f.label,
+                  },
+                  parsedHandles.map(handleId),
+                  ...(isDemo ? [parsedHandles] : []),
+                ],
+              });
+              if (ok) onOpenChange(false);
+            }}
+          >
+            Sign mandate
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
