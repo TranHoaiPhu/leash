@@ -1,13 +1,15 @@
 import { decodeEventLog, erc20Abi, formatUnits, keccak256, toHex, type Address, type Hex, type Log } from "viem";
 import { invoiceBookAbi, mandateVaultAbi, payeeRegistryAbi } from "../../shared/abi.ts";
 import { deployment as dep, publicClient as pc } from "./config.ts";
+import { formatDateUtc, formatTokenAmount } from "./i18n/format.ts";
+import type { LocaleCode, MessageKey, TranslateFn } from "./i18n/index.tsx";
 
 export const fmt = (v: bigint) => {
   const s = formatUnits(v, 6);
   return s.includes(".") ? s.replace(/0+$/, "").replace(/\.$/, "") : s;
 };
 
-/** Formats tUSD8 amounts with at least 2 decimal places for tabular financial display. */
+/** Fallback non-locale formatter for internal usage; UI uses formatTokenAmount(v, locale). */
 export const fmtUsd = (v: bigint) => {
   const neg = v < 0n;
   const abs = neg ? -v : v;
@@ -31,6 +33,7 @@ export type Mandate = Awaited<ReturnType<typeof getMandate>> & {
   active: boolean;
   remaining: bigint;
   allowedPayees?: string[];
+  labelKey?: MessageKey;
 };
 
 const payeeCache = new Map<Hex, Payee>();
@@ -49,7 +52,6 @@ const mandateCreatedEvent = mandateVaultAbi.find((x: any) => x.type === "event" 
 const memoCache = new Map<bigint, string>();
 const allowlistCache = new Map<bigint, string[]>();
 
-/** Invoice memos live only in event logs (cheaper storage); fetched once and cached. */
 export async function memoOf(id: bigint): Promise<string> {
   if (memoCache.has(id)) return memoCache.get(id)!;
   const latest = await pc.getBlockNumber();
@@ -123,7 +125,7 @@ export async function loadOwner(owner: Address) {
       const payee = await getPayee(r.payeeId);
       const invoice = r.invoiceId ? await pc.readContract({ address: dep!.invoiceBook, abi: invoiceBookAbi, functionName: "getInvoice", args: [r.invoiceId] }) : undefined;
       const memo = r.invoiceId ? await memoOf(r.invoiceId) : "";
-      return { ...r, id, payee, invoice, memo };
+      return { ...r, id, payee, invoice, memo, memoKey: undefined as MessageKey | undefined };
     }),
   );
   return { walletBal, available, reserved, frozen, allowance, mandates, requests };
@@ -140,17 +142,155 @@ export type MerchantState = Awaited<ReturnType<typeof loadMerchant>>;
 
 export type FeedCategory = "payment" | "approval" | "mandate" | "vault" | "invoice" | "payee";
 
+export type FeedPayload =
+  | { type: "PaymentExecuted"; mandateId: bigint; invoiceId: bigint; requestId: bigint; amount: bigint; payee: string; memo?: string }
+  | { type: "PaymentEscalated"; requestId: bigint; mandateId: bigint; amount: bigint; payee: string; reason: number }
+  | { type: "RequestApproved"; requestId: bigint; owner: string }
+  | { type: "RequestRejected"; requestId: bigint; amount?: bigint }
+  | { type: "MandateCreated"; mandateId: bigint; label: string; labelKey?: MessageKey; agent: string; expiresAt: bigint; payeeCount: number; payeeHandles?: string[] }
+  | { type: "MandateRevoked"; mandateId: bigint; owner: string }
+  | { type: "FrozenSet"; frozen: boolean; owner: string }
+  | { type: "Deposited"; amount: bigint; owner: string }
+  | { type: "Withdrawn"; amount: bigint; owner: string }
+  | { type: "InvoiceCreated"; invoiceId: bigint; amount: bigint; payee: string; billTo: string; memo: string; memoKey?: MessageKey }
+  | { type: "InvoicePaid"; invoiceId: bigint; amount: bigint; merchant: string }
+  | { type: "PayeeRegistered"; handle: string; displayName: string; wallet: string }
+  | { type: "PayeeVerified"; handle: string; verified: boolean; verifier: string };
+
 export interface FeedItem {
   key: string;
   block: bigint;
   tx: Hex;
   kind: "ok" | "warn" | "info" | "danger";
-  category?: FeedCategory;
-  badge?: string;
-  eventName?: string;
-  title: string;
-  detail: string;
+  category: FeedCategory;
+  eventName: string;
+  payload: FeedPayload;
+  metaAmount?: bigint;
+  metaPayee?: string;
   simulated?: boolean;
+}
+
+export function formatFeedItem(
+  item: FeedItem,
+  t: TranslateFn,
+  locale: LocaleCode,
+): { badge: string; title: string; detail: string } {
+  const p = item.payload;
+  switch (p.type) {
+    case "PaymentExecuted": {
+      const parts = [t("audit.detail.mandate", { id: p.mandateId.toString() })];
+      if (p.invoiceId) parts.push(t("audit.detail.invoice", { id: p.invoiceId.toString() }));
+      parts.push(
+        p.requestId
+          ? t("audit.detail.approvedReq", { id: p.requestId.toString() })
+          : t("audit.detail.autonomous"),
+      );
+      if (p.memo) parts.push(p.memo);
+      return {
+        badge: t("audit.badge.executed"),
+        title: t("audit.ev.paid", { amount: formatTokenAmount(p.amount, locale), payee: p.payee }),
+        detail: parts.join(" · "),
+      };
+    }
+    case "PaymentEscalated":
+      return {
+        badge: t("audit.badge.escalated"),
+        title: t("audit.ev.escalated", { amount: formatTokenAmount(p.amount, locale), payee: p.payee }),
+        detail: [
+          t("audit.detail.request", { id: p.requestId.toString() }),
+          t("audit.detail.mandate", { id: p.mandateId.toString() }),
+          p.reason === 0 ? t("audit.detail.aboveThreshold") : t("audit.detail.overBudget"),
+        ].join(" · "),
+      };
+    case "RequestApproved":
+      return {
+        badge: t("audit.badge.approved"),
+        title: t("audit.ev.approved", { id: p.requestId.toString() }),
+        detail: t("audit.detail.signedBy", { addr: short(p.owner) }),
+      };
+    case "RequestRejected":
+      return {
+        badge: t("audit.badge.rejected"),
+        title: t("audit.ev.rejected", { id: p.requestId.toString() }),
+        detail: p.amount
+          ? t("audit.detail.returnedToVault", { amount: formatTokenAmount(p.amount, locale) })
+          : t("audit.detail.returnedGeneric"),
+      };
+    case "MandateCreated": {
+      const label = p.labelKey ? t(p.labelKey) : p.label;
+      const payeeText =
+        p.payeeHandles && p.payeeHandles.length
+          ? `${t("audit.detail.payeeCount", { count: p.payeeHandles.length })} (${p.payeeHandles.join(", ")})`
+          : p.payeeCount > 0
+            ? t("audit.detail.payeeCount", { count: p.payeeCount })
+            : t("audit.detail.anyPayee");
+      return {
+        badge: t("audit.badge.mandate"),
+        title: t("audit.ev.mandateGranted", { id: p.mandateId.toString(), label }),
+        detail: t("audit.detail.mandateMeta", {
+          agent: short(p.agent),
+          date: formatDateUtc(p.expiresAt, locale),
+          payees: payeeText,
+        }),
+      };
+    }
+    case "MandateRevoked":
+      return {
+        badge: t("audit.badge.revoked"),
+        title: t("audit.ev.mandateRevoked", { id: p.mandateId.toString() }),
+        detail: t("audit.detail.sessionDisabled", { owner: short(p.owner) }),
+      };
+    case "FrozenSet":
+      return {
+        badge: p.frozen ? t("audit.badge.frozen") : t("audit.badge.unfrozen"),
+        title: p.frozen ? t("audit.ev.frozen") : t("audit.ev.unfrozen"),
+        detail: t("audit.detail.owner", { addr: short(p.owner) }),
+      };
+    case "Deposited":
+      return {
+        badge: t("audit.badge.deposit"),
+        title: t("audit.ev.deposited", { amount: formatTokenAmount(p.amount, locale) }),
+        detail: t("audit.detail.owner", { addr: short(p.owner) }),
+      };
+    case "Withdrawn":
+      return {
+        badge: t("audit.badge.withdraw"),
+        title: t("audit.ev.withdrawn", { amount: formatTokenAmount(p.amount, locale) }),
+        detail: t("audit.detail.owner", { addr: short(p.owner) }),
+      };
+    case "InvoiceCreated": {
+      const memoText = p.memoKey ? t(p.memoKey) : p.memo;
+      return {
+        badge: t("audit.badge.invoice"),
+        title: t("audit.ev.invoiceCreated", {
+          id: p.invoiceId.toString(),
+          amount: formatTokenAmount(p.amount, locale),
+          payee: p.payee,
+        }),
+        detail: t("audit.detail.billedTo", { addr: short(p.billTo), memo: memoText.slice(0, 72) }),
+      };
+    }
+    case "InvoicePaid":
+      return {
+        badge: t("audit.badge.settled"),
+        title: t("audit.ev.invoiceSettled", { id: p.invoiceId.toString() }),
+        detail: `${formatTokenAmount(p.amount, locale)} tUSD8 → ${short(p.merchant)}`,
+      };
+    case "PayeeRegistered":
+      return {
+        badge: t("audit.badge.registered"),
+        title: t("audit.ev.payeeRegistered", { handle: p.handle }),
+        detail: `${p.displayName} · ${short(p.wallet)}`,
+      };
+    case "PayeeVerified":
+      return {
+        badge: p.verified ? t("audit.badge.verified") : t("audit.badge.unverified"),
+        title: p.verified
+          ? t("audit.ev.payeeVerified", { handle: p.handle })
+          : t("audit.ev.payeeUnverified", { handle: p.handle }),
+        detail: t("audit.detail.attestedBy", { addr: short(p.verifier) }),
+      };
+  }
 }
 
 /** Audit trail straight from chain logs (vault + invoice book + registry). */
@@ -182,24 +322,39 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
     const base = { key: `${l.transactionHash}-${l.logIndex}`, block: l.blockNumber!, tx: l.transactionHash!, eventName: String(ev.eventName) };
     const handle = async (id: Hex) => (await getPayee(id)).handle || short(id);
     switch (ev.eventName) {
-      case "PaymentExecuted":
+      case "PaymentExecuted": {
+        const payee = await handle(a.payeeId);
         items.push({
           ...base,
           kind: "ok",
           category: "payment",
-          badge: "Executed",
-          title: `Paid ${fmtUsd(a.amount)} tUSD8 → ${await handle(a.payeeId)}`,
-          detail: `Mandate #${a.mandateId}${a.invoiceId ? ` · Invoice #${a.invoiceId}` : ""}${a.requestId ? ` · Approved request #${a.requestId}` : " · Autonomous"}${a.memo ? ` · ${a.memo}` : ""}`,
+          metaAmount: BigInt(a.amount),
+          metaPayee: payee,
+          payload: {
+            type: "PaymentExecuted",
+            mandateId: BigInt(a.mandateId),
+            invoiceId: BigInt(a.invoiceId ?? 0),
+            requestId: BigInt(a.requestId ?? 0),
+            amount: BigInt(a.amount),
+            payee,
+            memo: a.memo ? String(a.memo) : undefined,
+          },
         });
         break;
+      }
       case "PaymentEscalated":
         items.push({
           ...base,
           kind: "warn",
           category: "approval",
-          badge: "Escalated",
-          title: `Approval needed: ${fmtUsd(a.amount)} tUSD8 → ${await handle(a.payeeId)}`,
-          detail: `Request #${a.requestId} · Mandate #${a.mandateId} · ${a.reason === 0 ? "Above auto-pay threshold" : "Over period budget"}`,
+          payload: {
+            type: "PaymentEscalated",
+            requestId: BigInt(a.requestId),
+            mandateId: BigInt(a.mandateId),
+            amount: BigInt(a.amount),
+            payee: await handle(a.payeeId),
+            reason: Number(a.reason),
+          },
         });
         break;
       case "RequestApproved":
@@ -207,9 +362,7 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: "info",
           category: "approval",
-          badge: "Approved",
-          title: `Owner approved request #${a.requestId}`,
-          detail: `Signed by ${short(a.owner)}`,
+          payload: { type: "RequestApproved", requestId: BigInt(a.requestId), owner: String(a.owner) },
         });
         break;
       case "RequestRejected":
@@ -217,9 +370,7 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: "danger",
           category: "approval",
-          badge: "Rejected",
-          title: `Owner rejected request #${a.requestId}`,
-          detail: "Reserved funds returned to vault balance",
+          payload: { type: "RequestRejected", requestId: BigInt(a.requestId) },
         });
         break;
       case "MandateCreated":
@@ -227,9 +378,14 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: "info",
           category: "mandate",
-          badge: "Mandate",
-          title: `Mandate #${a.mandateId} granted: "${a.label}"`,
-          detail: `Agent ${short(a.agent)} · Expires ${new Date(Number(a.expiresAt) * 1000).toLocaleDateString()} · ${a.allowedPayees.length || "Any"} payee(s)`,
+          payload: {
+            type: "MandateCreated",
+            mandateId: BigInt(a.mandateId),
+            label: String(a.label),
+            agent: String(a.agent),
+            expiresAt: BigInt(a.expiresAt),
+            payeeCount: (a.allowedPayees ?? []).length,
+          },
         });
         break;
       case "MandateRevoked":
@@ -237,9 +393,7 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: "danger",
           category: "mandate",
-          badge: "Revoked",
-          title: `Mandate #${a.mandateId} revoked`,
-          detail: `Session key disabled by ${short(a.owner)}`,
+          payload: { type: "MandateRevoked", mandateId: BigInt(a.mandateId), owner: String(a.owner) },
         });
         break;
       case "FrozenSet":
@@ -247,20 +401,23 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: a.frozen ? "danger" : "info",
           category: "vault",
-          badge: a.frozen ? "Frozen" : "Unfrozen",
-          title: a.frozen ? "Emergency stop: all agents frozen" : "Emergency stop lifted: agents unfrozen",
-          detail: `Owner ${short(a.owner)}`,
+          payload: { type: "FrozenSet", frozen: Boolean(a.frozen), owner: String(a.owner) },
         });
         break;
       case "Deposited":
+        items.push({
+          ...base,
+          kind: "info",
+          category: "vault",
+          payload: { type: "Deposited", amount: BigInt(a.amount), owner: String(a.owner) },
+        });
+        break;
       case "Withdrawn":
         items.push({
           ...base,
           kind: "info",
           category: "vault",
-          badge: ev.eventName === "Deposited" ? "Deposit" : "Withdraw",
-          title: `${ev.eventName} ${fmtUsd(a.amount)} tUSD8`,
-          detail: `Owner ${short(a.owner)}`,
+          payload: { type: "Withdrawn", amount: BigInt(a.amount), owner: String(a.owner) },
         });
         break;
       case "InvoiceCreated":
@@ -268,9 +425,14 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: "info",
           category: "invoice",
-          badge: "Invoice",
-          title: `Invoice #${a.id}: ${fmtUsd(a.amount)} tUSD8 from ${await handle(a.payeeId)}`,
-          detail: `Billed to ${short(a.billTo)} · "${String(a.memo).slice(0, 72)}"`,
+          payload: {
+            type: "InvoiceCreated",
+            invoiceId: BigInt(a.id),
+            amount: BigInt(a.amount),
+            payee: await handle(a.payeeId),
+            billTo: String(a.billTo),
+            memo: String(a.memo ?? ""),
+          },
         });
         break;
       case "InvoicePaid":
@@ -278,9 +440,12 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: "ok",
           category: "invoice",
-          badge: "Settled",
-          title: `Invoice #${a.id} settled`,
-          detail: `${fmtUsd(a.amount)} tUSD8 → ${short(a.merchant)}`,
+          payload: {
+            type: "InvoicePaid",
+            invoiceId: BigInt(a.id),
+            amount: BigInt(a.amount),
+            merchant: String(a.merchant),
+          },
         });
         break;
       case "PayeeRegistered":
@@ -288,9 +453,12 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: "info",
           category: "payee",
-          badge: "Registered",
-          title: `Payee "${a.handle}" registered`,
-          detail: `${a.displayName} · ${short(a.wallet)}`,
+          payload: {
+            type: "PayeeRegistered",
+            handle: String(a.handle),
+            displayName: String(a.displayName),
+            wallet: String(a.wallet),
+          },
         });
         break;
       case "PayeeVerified":
@@ -298,9 +466,12 @@ export async function loadFeed(maxItems = 60): Promise<FeedItem[]> {
           ...base,
           kind: a.verified ? "ok" : "danger",
           category: "payee",
-          badge: a.verified ? "Verified" : "Unverified",
-          title: `Payee ${await handle(a.handleId)} ${a.verified ? "verified" : "unverified"}`,
-          detail: `Attested by ${short(a.verifier)}`,
+          payload: {
+            type: "PayeeVerified",
+            handle: await handle(a.handleId),
+            verified: Boolean(a.verified),
+            verifier: String(a.verifier),
+          },
         });
         break;
     }
@@ -314,7 +485,13 @@ export async function openInvoicesFor(owner: Address) {
   for (let i = next - 1n; i >= 1n && out.length < 25; i--) {
     const inv = await pc.readContract({ address: dep!.invoiceBook, abi: invoiceBookAbi, functionName: "getInvoice", args: [i] });
     if (inv.billTo.toLowerCase() === owner.toLowerCase() || inv.merchant.toLowerCase() === owner.toLowerCase()) {
-      out.push({ ...inv, id: i, payee: await getPayee(inv.payeeId), memo: await memoOf(i) });
+      out.push({
+        ...inv,
+        id: i,
+        payee: await getPayee(inv.payeeId),
+        memo: await memoOf(i),
+        memoKey: undefined as MessageKey | undefined,
+      });
     }
   }
   return out;

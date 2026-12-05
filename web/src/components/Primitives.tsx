@@ -3,15 +3,18 @@ import { useState, type ReactNode } from "react";
 import { Skeleton } from "@/components/ui/skeleton.tsx";
 import { addrUrl, txUrl } from "@/config.ts";
 import { short } from "@/data.ts";
+import { useI18n } from "@/i18n/index.tsx";
 import { cn } from "@/lib/utils.ts";
 
-export function CopyButton({ value, label = "Copy address" }: { value: string; label?: string }) {
+export function CopyButton({ value, label }: { value: string; label?: string }) {
+  const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const resolvedLabel = label ?? t("common.copyAddress");
   return (
     <button
       type="button"
-      aria-label={copied ? "Copied" : label}
-      title={copied ? "Copied" : label}
+      aria-label={copied ? t("common.copied") : resolvedLabel}
+      title={copied ? t("common.copied") : resolvedLabel}
       onClick={async (e) => {
         e.stopPropagation();
         try {
@@ -46,6 +49,7 @@ export function AddressChip({
   simulated?: boolean;
   className?: string;
 }) {
+  const { t } = useI18n();
   const url = simulated ? undefined : addrUrl(address);
   const text = label ?? short(address);
   return (
@@ -69,12 +73,13 @@ export function AddressChip({
       ) : (
         <span>{text}</span>
       )}
-      {copyable ? <CopyButton value={address} label={`Copy ${address}`} /> : null}
+      {copyable ? <CopyButton value={address} label={t("common.copyValue", { value: address })} /> : null}
     </span>
   );
 }
 
 export function TxRef({ hash, simulated = false }: { hash: string; simulated?: boolean }) {
+  const { t } = useI18n();
   const url = simulated ? undefined : txUrl(hash);
   if (url) {
     return (
@@ -94,7 +99,7 @@ export function TxRef({ hash, simulated = false }: { hash: string; simulated?: b
       <span>{short(hash)}</span>
       {simulated ? (
         <span className="rounded-md border border-line bg-recessed px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-muted">
-          sim
+          {t("common.simTag")}
         </span>
       ) : null}
     </span>
@@ -116,17 +121,18 @@ export function PayeeAvatarChip({
   verified?: boolean;
   className?: string;
 }) {
+  const { t } = useI18n();
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-2 rounded-full border border-line bg-recessed pl-1 pr-2.5 py-1 text-xs font-medium text-ink",
+        "inline-flex items-center gap-2 rounded-full border border-line bg-recessed pl-1 pr-2.5 py-1 text-xs font-medium text-ink max-w-full",
         className,
       )}
     >
       <span
         aria-hidden="true"
         className={cn(
-          "inline-flex h-5 w-5 items-center justify-center rounded-full font-mono text-[10px] font-semibold",
+          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-semibold",
           verified
             ? "bg-accent-soft text-accent border border-accent-border"
             : "bg-[var(--tone-danger-bg)] text-[var(--tone-danger-fg)] border border-[var(--tone-danger-border)]",
@@ -134,11 +140,17 @@ export function PayeeAvatarChip({
       >
         {handleInitials(handle)}
       </span>
-      <span className="font-mono text-xs text-ink">{handle}</span>
+      <span className="font-mono text-xs text-ink truncate">{handle}</span>
       {verified ? (
-        <ShieldCheck className="h-3.5 w-3.5 text-[var(--tone-ok-fg)] shrink-0" aria-label="Verified payee" />
+        <ShieldCheck
+          className="h-3.5 w-3.5 text-[var(--tone-ok-fg)] shrink-0"
+          aria-label={t("common.verifiedPayeeAria")}
+        />
       ) : (
-        <ShieldAlert className="h-3.5 w-3.5 text-[var(--tone-danger-fg)] shrink-0" aria-label="Unverified payee" />
+        <ShieldAlert
+          className="h-3.5 w-3.5 text-[var(--tone-danger-fg)] shrink-0"
+          aria-label={t("common.unverifiedPayeeAria")}
+        />
       )}
     </span>
   );
@@ -171,8 +183,9 @@ export function EmptyState({
 }
 
 export function SkeletonRows({ count = 4 }: { count?: number }) {
+  const { t } = useI18n();
   return (
-    <div className="space-y-3 p-5" aria-busy="true" aria-label="Loading">
+    <div className="space-y-3 p-5" aria-busy="true" aria-label={t("common.loading")}>
       {Array.from({ length: count }).map((_, i) => (
         <div key={i} className="grid grid-cols-12 gap-3 items-center">
           <Skeleton className="col-span-3 h-5" />

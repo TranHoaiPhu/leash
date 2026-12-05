@@ -7,8 +7,15 @@ declare global {
   }
 }
 
+export class NoWalletError extends Error {
+  constructor() {
+    super("NO_WALLET");
+    this.name = "NoWalletError";
+  }
+}
+
 export async function connect(): Promise<{ wallet: WalletClient; address: Address }> {
-  if (!window.ethereum) throw new Error("No browser wallet found. Install MetaMask (or any EIP-1193 wallet) to act; you can still browse read-only.");
+  if (!window.ethereum) throw new NoWalletError();
   const wallet = createWalletClient({ chain, transport: custom(window.ethereum) });
   const [address] = await wallet.requestAddresses();
   await ensureChain();
